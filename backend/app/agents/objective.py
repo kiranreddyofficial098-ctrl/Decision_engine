@@ -3,13 +3,53 @@ import re
 
 from app.agents.ranking import RANK, normalize_rankings, ranked, stock_check
 from app.agents.registry import registry
-from app.agents.workflows import CATEGORY, SUPPLY, SUPPLY_PATTERN, needs_supply
+from app.agents.semantics import SUPPLY_PATTERN, trend_filter, supplier_lookup, inventory_selector, supply_screen, extreme_dimension
 
 
 def normalize_objective(request, message):
     if request.intent not in {"analysis", "report", "recommendation"} or request.clarification_question:
         return
     text = request.objective.lower()
+    if (extreme_dimension(text) and not request.rankings and not request.conditions
+            and request.departments == ["sales"] and request.intent in ("report", "analysis")):
+        request.intent = "report"
+        request.monthly = False
+        request.population = "independent"
+        request.requires_dependency_planning = False
+        return
+    if supply_screen(request) and not request.rankings:
+        request.intent = "analysis"
+        request.departments = list(dict.fromkeys([*request.departments, "sales", "inventory"]))
+        request.population = "independent"
+        request.requires_dependency_planning = False
+    if request.conditions:
+        # A product filter determines membership, not which columns the user wants.
+        # The model may retain only the filter in its rewritten objective.
+        if request.intent == "analysis" and "inventory" in request.departments:
+            sales_fields = set(request.metrics) & {"units_sold", "revenue", "sales_growth", "gross_margin"}
+            requested = re.search(
+                r"\b(?:show|include|display|list|report|give|provide|with|and)\s+"
+                r"(?:(?:me|their|its|the|each|product|total|delivered|historical)\s+)*"
+                r"(?:sales|units sold|revenue)\b", message, re.I)
+            if sales_fields or requested:
+                if "sales" not in request.departments:
+                    request.departments.append("sales")
+                if requested:
+                    request.metrics = list(dict.fromkeys([*request.metrics, "units_sold", "revenue"]))
+        if re.search(r"\b(or|separately|independently)\b", text):
+            request.clarification_question = "Can I filter products that meet all these conditions together?"
+            return
+        trend = trend_filter(request)
+        if trend:
+            _, stock = trend
+            needed = {"sales_growth"}
+            if stock:
+                needed.update(("current_stock", "reorder_level" if stock == "low" else "max_stock_level"))
+            if not needed.issubset(request.condition_metrics):
+                request.clarification_question = "Which sales change and stock threshold should I apply together?"
+                return
+        request.population = "independent"
+        request.requires_dependency_planning = False
     normalize_rankings(request, message)
     if request.clarification_question:
         return
@@ -18,11 +58,41 @@ def normalize_objective(request, message):
         department, _ = available[spec.entity]
         if department not in request.departments:
             request.departments.append(department)
+    if supplier_lookup(request) or inventory_selector(request):
+        request.departments = list(dict.fromkeys([*request.departments, "inventory"]))
+        request.population = "subset"
+        request.requires_dependency_planning = True
+    grouped = [spec for spec in request.rankings if spec.per]
+    if grouped:
+        full = text + " " + message.lower()
+        inventory = "inventory" in request.departments or re.search(r"\b(stock|inventory|reorder|replenish\w*|restock\w*)\b", full)
+        if supplier_lookup(request) and not re.search(r"\b(?:stock|inventory)\b", full):
+            request.intent = "report"
+        elif inventory:
+            product = request.ranking_for("product")
+            if not product or not product.per:
+                request.clarification_question = "Which products should I select in each group before checking inventory?"
+                return
+            if re.search(r"\b(?:local|regional|per.region|each region.s) (?:stock|inventory)\b", full):
+                request.clarification_question = "Only company-wide inventory is available. Should I check that for each regional winner?"
+                return
+            request.departments = list(dict.fromkeys([*request.departments, "inventory"]))
+            request.intent = "recommendation" if re.search(SUPPLY_PATTERN, full) or request.intent == "recommendation" else "analysis"
+            request.population = "subset"
+            request.requires_dependency_planning = True
+            if re.search(SUPPLY_PATTERN, full) and not re.search(SUPPLY_PATTERN, text):
+                request.objective += " and review replenishment"
+        elif request.intent != "report":
+            request.clarification_question = "Would you like a grouped sales report or a stock check for the ranked products?"
+            return
     if any(spec.within for spec in request.rankings):
         request.requires_dependency_planning = True
-        if re.search(r"\b(each|per category)\b", message, re.I):
-            request.clarification_question = "I can rank across combined results. Would you like one combined ranking?"
-            return
+        request.population = "subset"
+    if grouped:
+        return
+    if not {"sales", "inventory"}.intersection(request.departments):
+        return
+    if any(spec.within for spec in request.rankings):
         if re.search(r"reorder|replenish|restock", message + " " + text, re.I):
             request.intent = "recommendation"
             request.departments = list(dict.fromkeys([*request.departments, "sales", "inventory"]))
@@ -36,6 +106,10 @@ def normalize_objective(request, message):
         request.departments = list(dict.fromkeys([*request.departments, "sales", "inventory"]))
     if re.search(SUPPLY_PATTERN, text) or "coverage" in text:
         request.departments = list(dict.fromkeys([*request.departments, "sales", "inventory"]))
+    if trend_filter(request):
+        request.monthly = True
+        if request.intent == "report":
+            request.intent = "analysis"
     if request.intent == "report" and re.search(r"growth|margin|forecast|projected demand|coverage|declining sales", text):
         request.intent = "analysis"
     ranking = ranked(request)
@@ -48,50 +122,3 @@ def normalize_objective(request, message):
             re.search(r"low.stock|below.*reorder|overstock", text)
             and re.search(r"\b(?:sales|revenue|profit)\b", text)):
         request.departments = list(dict.fromkeys([*request.departments, "sales", "inventory"]))
-
-
-def subset_hint(request):
-    """Ask the planner to resolve a relational filter, never infer its direction from word order."""
-    return bool(re.search(
-        r"\b(?:products?|items?|models?|skus?)\s+(?:with|without|whose|that|which|having|where)\b"
-        r"|\b(?:those|these|their|resulting|matching)\s+(?:products?|items?|sales|prices?|stock|suppliers?)\b",
-        request.objective, re.I))
-
-
-def required_pairs(request, tasks):
-    """Catch common false negatives without serializing independent comparisons."""
-    text = request.objective.lower()
-    ids = {t.capability: t.task_id for t in tasks}
-    pairs = []
-    if needs_supply(request) and RANK in ids and (request.ranking_for("category") or not re.search("independently|separately", text)):
-        pairs.extend((ids[RANK], ids[name]) for name in SUPPLY if name in ids)
-    ranked = "get_top_selling_products"
-    stock = "get_stock_levels"
-    if ranked in ids and stock in ids and stock_check(request):
-        pairs.append((ids[ranked], ids[stock]))
-
-    # A period after "for" does not imply a product filter.
-    sales_filter = re.search(
-        r"(?:sales|revenue|profit|units sold)(?: history)? (?:of|for|from|among) "
-        r"(?:(?:all|the|those|products?|items?|that|are|with|currently|at|or|have|which) )*"
-        r"(low.stock|below|overstock|excess inventory|top|best|bottom|lowest|worst|highest)", text)
-    source = None
-    if sales_filter:
-        term = sales_filter[1]
-        if term in ("top", "best", "bottom", "lowest", "worst", "highest"):
-            source = ranked
-        elif term in ("overstock", "excess inventory"):
-            source = "get_overstocked_products"
-        else:
-            source = "get_low_stock_products"
-    elif re.search(r"(?:low.stock|below.*reorder).*their .*sales", text):
-        source = "get_low_stock_products"
-    elif ranked in ids and re.search(r"their .*sales|their .*trend", text):
-        source = ranked
-    if source in ids:
-        for name in ("get_sales_history", "get_revenue"):
-            if name in ids:
-                pairs.append((ids[source], ids[name]))
-    return list(dict.fromkeys(pairs))
-
-

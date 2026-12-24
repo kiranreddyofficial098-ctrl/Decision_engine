@@ -1,6 +1,6 @@
 """The model may connect existing tasks, never create or execute them."""
-from app.agents.objective import required_pairs, subset_hint
-from app.agents.exchange import ROW_FIELDS, contracts
+from app.agents.semantics import required_pairs, scope
+from app.agents.exchange import contracts, filter_value
 from graphlib import CycleError, TopologicalSorter
 
 from langchain_core.prompts import ChatPromptTemplate
@@ -30,7 +30,8 @@ For stock of top or bottom sellers, ranking feeds stock. For sales of low stock 
 Leave independent tasks unlinked. No cycles, self references or duplicate target fields.
 A task that identifies a subset feeds all tasks asking about that subset. Use the selector
 as source, even if it occurs later in the task list. Never substitute a broader population.
-Respect required links (source ID, target ID). Return at least one link."""),
+Respect required links (source ID, target ID) and mandatory mappings. If optional, return
+an empty list when all reads can use the original filters independently."""),
     ("human", "{request}"),
     ("placeholder", "{correction}"),
 ])
@@ -58,9 +59,12 @@ def ranking_links(tasks, caps):
             producer = caps[source.task_id]
             if not producer.ranking:
                 raise InvalidChoice("Invalid ranking source")
-            fields = [(out, inp) for (out, inp), column in ROW_FIELDS.items()
-                      if column == producer.ranking.identity and out in contracts(producer)["outputs"]
-                      and inp in contracts(cap)["inputs"]]
+            if source.parameters.ranking.per and parent == spec.within:
+                if not cap.ranking.nested_groups or spec.per != parent:
+                    raise InvalidChoice("Grouped ranking requires a compatible scoped consumer")
+            fields = [(out, inp) for out, column in producer.outputs.items()
+                      for inp, accepted in cap.inputs.items()
+                      if column == producer.ranking.identity == accepted]
             if len(fields) != 1:
                 raise InvalidChoice(f"Cannot rank {entity} within {parent}")
             out, inp = fields[0]
@@ -78,6 +82,9 @@ def validate_links(tasks, caps):
         if not mapping or (mapping.source_task, mapping.source_field) != (link.source_task, link.source_field):
             raise InvalidChoice(f"Missing ranking filter {link}")
     for target in tasks:
+        missing = set(caps[target.task_id].requires_inputs) - target.input_mapping.keys()
+        if missing:
+            raise InvalidChoice(f"{target.task_id} requires upstream inputs {sorted(missing)}")
         sources = {m.source_task for m in target.input_mapping.values()}
         if sources != set(target.depends_on) or len(sources) != len(target.depends_on):
             raise InvalidChoice(f"{target.task_id} needs exactly its mapped dependencies")
@@ -94,7 +101,7 @@ def validate_links(tasks, caps):
             if not exported or exported != accepted:
                 raise InvalidChoice(f"Incompatible mapping {source.task_id}.{mapping.source_field} to "
                                     f"{target.task_id}.{field}. Use advertised fields only.")
-            if not source.parameters or not target.parameters or getattr(source.parameters, field) != getattr(target.parameters, field):
+            if not source.parameters or not target.parameters or filter_value(source.parameters, field) != filter_value(target.parameters, field):
                 raise InvalidChoice("Mapping would replace an incompatible input filter")
     try:
         TopologicalSorter({t.task_id: t.depends_on for t in tasks}).prepare()
@@ -102,48 +109,81 @@ def validate_links(tasks, caps):
         raise InvalidChoice(f"Circular dependency {exc.args[1]}") from exc
 
 
+def candidates(tasks, caps):
+    for source in tasks:
+        for target in tasks:
+            if source is target:
+                continue
+            for out, column in caps[source.task_id].outputs.items():
+                for field, accepted in caps[target.task_id].inputs.items():
+                    if column == accepted and filter_value(source.parameters, field) == filter_value(target.parameters, field):
+                        yield Link(source_task=source.task_id, source_field=out,
+                                   target_task=target.task_id, target_field=field)
+
+
 async def connect(request, tasks, caps, emit):
     edges = ranking_links(tasks, caps)
-    required = required_pairs(request, tasks) + [(e.source_task, e.target_task) for e in edges]
-    if all(t.parameters.ranking for t in tasks):
-        by_id = {t.task_id: t for t in tasks}
-        for edge in edges:
-            target = by_id[edge.target_task]
-            target.depends_on.append(edge.source_task)
-            target.input_mapping[edge.target_field] = InputMapping(
-                source_task=edge.source_task, source_field=edge.source_field)
-        validate_links(tasks, caps)
-        return tasks
-    schemas = {tid: contracts(cap) for tid, cap in caps.items()}
-    compatible = [(src, dst) for src, a in schemas.items() for dst, b in schemas.items()
-                  if src != dst and set(a["outputs"].values()) & set(b["inputs"].values())]
-    if not required and not request.requires_dependency_planning and not (subset_hint(request) and compatible):
-        return tasks
-    if not compatible:
-        raise InvalidChoice("No compatible product selector and consumer were selected")
-    if emit:
-        emit("dependency_planning")
-    available = {t.task_id: dict(tool=t.capability, purpose=t.instruction, **schemas[t.task_id]) for t in tasks}
+    pairs = required_pairs(request, tasks)
+    possible = list(candidates(tasks, caps))
+    ambiguous = False
 
-    def parse(content):
-        links = Links.model_validate_json(content).links
+    def require(options, description):
+        nonlocal ambiguous
+        if not options:
+            raise InvalidChoice(f"No compatible mapping for {description}")
+        if any(option in edges for option in options):
+            return
+        if len(options) == 1:
+            edges.append(options[0])
+        else:
+            ambiguous = True
+
+    for src, dst in pairs:
+        require([e for e in possible if e.source_task == src and e.target_task == dst], f"{src} to {dst}")
+    for tid, cap in caps.items():
+        for field in cap.requires_inputs:
+            require([e for e in possible if e.target_task == tid and e.target_field == field], f"{tid}.{field}")
+
+    population = scope(request)
+    mandatory = bool(edges or pairs or ambiguous or population == "subset")
+    if mandatory and not possible:
+        raise InvalidChoice("No compatible source and destination fields were selected")
+
+    def bind(links):
         linked = {t.task_id: t.model_copy(deep=True) for t in tasks}
-        if not links:
-            raise InvalidChoice("Missing required product mapping")
+        if mandatory and not links:
+            raise InvalidChoice("Missing required input mapping")
         for link in links:
             target = linked.get(link.target_task)
             if not target or link.target_field in target.input_mapping:
                 raise InvalidChoice(f"Unknown or duplicate target {link.target_task}.{link.target_field}")
-            target.depends_on.append(link.source_task)
+            if link.source_task not in target.depends_on:
+                target.depends_on.append(link.source_task)
             target.input_mapping[link.target_field] = InputMapping(
                 source_task=link.source_task, source_field=link.source_field)
         result = list(linked.values())
         validate_links(result, caps)
-        for source, target in required:
+        for edge in edges:
+            if edge not in links:
+                raise InvalidChoice(f"Missing mandatory mapping {edge}")
+        for source, target in pairs:
             if source not in linked[target].depends_on:
                 raise InvalidChoice(f"{source} must feed {target}")
         return result
 
+    covered = {tid for e in edges for tid in (e.source_task, e.target_task)}
+    resolved = covered == set(caps) or all(t.parameters.ranking for t in tasks)
+    if not ambiguous and (resolved or population == "independent" or not possible):
+        return bind(edges)
+    if emit:
+        emit("dependency_planning")
+    available = {t.task_id: dict(tool=t.capability, purpose=t.instruction, **contracts(caps[t.task_id]))
+                 for t in tasks}
+
+    def parse(content):
+        return bind(Links.model_validate_json(content).links)
+
     chain = PROMPT | structured_model(Links, "task_links")
     return await validated_call(chain, dict(request=dict(objective=request.objective, metrics=request.metrics,
-                                tasks=available, required=required, ranking_links=[e.model_dump() for e in edges])), parse, emit)
+                                tasks=available, required=pairs, optional=not mandatory,
+                                mandatory_mappings=[e.model_dump() for e in edges])), parse, emit, operation="task_links")

@@ -7,7 +7,7 @@ from app.schemas.research import FilterError, Table
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.demo import demo_registry
-from app.agents.exchange import ROW_FIELDS
+from app.agents.exchange import set_filter
 from app.agents.planning_agent import propose
 from app.agents.registry import registry
 from app.orchestration.plan_validator import validate
@@ -16,26 +16,47 @@ from app.orchestration.state import WorkflowState
 log = logging.getLogger(__name__)
 
 
-def resolve_inputs(task, upstream):
+def resolve_inputs(task, upstream, caps):
     if not task.parameters:
         return dict(instruction=task.instruction, upstream=upstream)
     payload = task.parameters.model_dump()
     for field, mapping in task.input_mapping.items():
-        attribute = ROW_FIELDS.get((mapping.source_field, field))
-        if not attribute:
-            raise FilterError("Unsupported product mapping.")
-        table = Table.model_validate(upstream[mapping.source_task])
-        if table.truncated or any(not getattr(row, attribute) for row in table.rows):
-            raise FilterError("Incomplete product selection. Narrow the source query.")
-        ids = tuple(dict.fromkeys(getattr(row, attribute) for row in table.rows))
+        producer = caps[mapping.source_task]
+        attribute = producer.outputs.get(mapping.source_field)
+        if not attribute or caps[task.task_id].inputs.get(field) != attribute:
+            raise FilterError("Unsupported input mapping.")
+        data = upstream[mapping.source_task]
+        if data.get("truncated") or "rows" not in data:
+            raise FilterError("Incomplete selection. Narrow the source query.")
+        values = [row.get(attribute) for row in data["rows"]]
+        if any(not isinstance(value, str) or not value.strip() for value in values):
+            raise FilterError("Incomplete selection. Narrow the source query.")
+        ids = tuple(dict.fromkeys(values))
         if not ids:
             return None
-        payload[field] = ids
+        set_filter(payload, field, ids)
+        rank = task.parameters.ranking
+        if (rank and rank.per and rank.within and producer.ranking
+                and producer.ranking.entity == rank.within and (data.get("ranking") or {}).get("per")):
+            fields = data.get("group_fields") or [data["ranking"]["per"]]
+            contract = caps[task.task_id].ranking
+            if not contract.nested_groups or not set(fields).issubset(contract.groups):
+                raise FilterError("The selected ranking cannot preserve these group dimensions.")
+            paths = []
+            for row in data["rows"]:
+                path = {key: row.get(key) for key in fields}
+                if any(not isinstance(v, str) or not v.strip() for v in path.values()):
+                    raise FilterError("Missing upstream group identity.")
+                path[rank.within] = row[attribute]
+                if path not in paths:
+                    paths.append(path)
+            payload["group_paths"] = paths
     return payload
 
 
 async def dispatch(tasks, agents, emit, errors=None, *, methods=()):
     """Each task waits only for its declared predecessors."""
+    caps = {t.task_id: agents.resolve(t.agent, t.capability) for t in tasks}
     names = {t.task_id: t.capability for t in tasks}
     product_sources = {t.task_id: t.input_mapping["products"].source_task
                        for t in tasks if "products" in t.input_mapping}
@@ -48,18 +69,18 @@ async def dispatch(tasks, agents, emit, errors=None, *, methods=()):
         if any(value is None for value in upstream.values()):
             emit("task_skipped", tid)
             return None
-        cap = agents.resolve(task.agent, task.capability)
+        cap = caps[tid]
         for attempt in range(2):
             emit("task_started" if not attempt else "task_retry", tid)
             try:
-                payload = resolve_inputs(task, upstream)
+                payload = resolve_inputs(task, upstream, caps)
                 if payload is None:
                     results[tid] = Table(rows=(), scope="No matching upstream products").model_dump(mode="json")
                     emit("task_empty", tid, result=results[tid])
                     return results[tid]
                 if task.input_mapping:
                     emit("task_mapped", tid)
-                if iscoroutinefunction(cap.handler):
+                if iscoroutinefunction(cap.handler) and task.parameters is None:
                     if cap.permission != "read":
                         raise PermissionError("Business writes are disabled")
                     payload["tools"] = {key: names[key] for key in upstream}
@@ -68,6 +89,9 @@ async def dispatch(tasks, agents, emit, errors=None, *, methods=()):
                         payload["template_methods"] = methods
                     data = cap.input_schema.model_validate(payload)
                     value = cap.output_schema.model_validate(await cap.handler(data))
+                elif iscoroutinefunction(cap.handler):
+                    query = cap.validate_input(payload)
+                    value = cap.output_schema.model_validate(await asyncio.wait_for(cap.handler(query), 5))
                 else:
                     value = await asyncio.wait_for(asyncio.to_thread(cap.invoke, payload), 5)
                 results[tid] = value.model_dump(mode="json", exclude_none=True)
@@ -120,7 +144,8 @@ async def orchestrate(state, emit, planner=propose, *, test_agents=None):
         summary = "Partial research due to Groq rate limits." if partial else "Research complete."
         if any(v.get("scope") == "No matching upstream products" for v in results.values()):
             summary += " Dependent queries with no matching products were skipped."
-        answer = next((v["message"] for v in results.values() if "message" in v), None)
+        answer = next((results[t.task_id].get("message") for t in current.plan.tasks
+                       if t.agent == "response_agent" and t.task_id in results), None)
         if answer:
             summary = ("Partial research due to Groq rate limits. " if partial else "") + answer
         return {"task_results": results, "status": "failed" if failed else "completed",

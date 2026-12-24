@@ -2,6 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
+from uuid import UUID
 
 import groq
 import httpx
@@ -9,6 +10,9 @@ from groq.resources.chat.completions import Completions
 
 from app.main import app
 from app.services import llm_service as llm
+from app.services import interpretations, providers
+from app.orchestration.events import lookup
+from app.agents.insights import ask, Methods
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
@@ -18,6 +22,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(llm.config, "GROQ_API_KEY", "fake"))
         llm.build_chain.cache_clear()
         self.addCleanup(llm.build_chain.cache_clear)
+        self.enterContext(patch.object(llm, "quota", type(llm.quota)()))
         self.provider = self.enterContext(patch.object(Completions, "create"))
 
     def answer(self, **updates):
@@ -29,6 +34,59 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
 
     async def send(self, message, cid=None):
         return await self.client.post("/chat", json={"message": message, "conversation_id": cid})
+
+    async def test_hybrid_workflow_and_local_retry(self):
+        self.answer(intent="report", metrics=["revenue"])
+        data = dict(message="Show revenue", provider="hybrid")
+        first = (await self.client.post("/chat", json=data)).json()
+        self.assertEqual(first["provider"], "hybrid")
+        self.assertEqual(first["workflow"]["provider"], "hybrid")
+        self.assertNotIn("title", self.provider.call_args.kwargs["response_format"]["json_schema"]["schema"])
+        job = lookup(UUID(first["workflow"]["workflow_id"]))
+        def local(content):
+            return httpx.Response(200, request=httpx.Request("POST", providers.LOCAL_API),
+                                  json={"message": {"content": content}})
+        async def run(*args):
+            self.assertEqual(providers.active.get(), "groq")
+            selected = await ask(Methods, "analysis_methods", "Choose", {}, Methods.model_validate_json, None)
+            self.assertEqual(selected.methods, ["trend"])
+            self.assertEqual(providers.active.get(), "groq")
+            return {"status": "completed"}
+        with patch.object(httpx, "post", side_effect=[local("{}"), local('{"methods":["trend"]}')]) as post:
+            with patch("app.orchestration.events.orchestrate", side_effect=run):
+                await job.run()
+            self.assertEqual(job.state.status, "completed", job.state.errors)
+            self.assertEqual(post.call_count, 2)
+        second = (await self.client.post("/chat", json=data)).json()
+        self.assertNotEqual(first["workflow"]["workflow_id"], second["workflow"]["workflow_id"])
+        self.assertEqual(self.provider.call_count, 1)
+        self.assertEqual((await self.send(data["message"], first["conversation_id"])).status_code, 409)
+        await self.send(data["message"])
+        self.assertEqual(self.provider.call_count, 2)
+
+    async def test_cache_expiry_history_and_write_exclusion(self):
+        self.answer(intent="report", metrics=["revenue"])
+        with patch.object(interpretations, "monotonic", return_value=1):
+            a = llm.understand("Sales", [], reuse=True)
+            a.metrics.clear()
+            self.assertEqual(llm.understand("Sales", [], reuse=True).metrics, ["revenue"])
+            self.assertEqual(self.provider.call_count, 1)
+        with patch.object(interpretations, "monotonic", return_value=302):
+            llm.understand("Sales", [], reuse=True)
+            llm.understand("Sales", [("human","October"), ("ai","Understood.")], reuse=True)
+        self.assertEqual(self.provider.call_count, 3)
+        self.answer(intent="write", departments=["inventory"])
+        for _ in range(2):
+            self.assertTrue((await self.send("Buy phones")).json()["requires_approval"])
+        self.assertEqual(self.provider.call_count, 5)
+
+    def test_recent_keeps_clarification_chain(self):
+        turns = [("human", "Earlier"), ("ai", "Understood: Earlier."), ("human", "Sales"),
+                 ("ai", "Which region?"), ("human", "North"), ("ai", "Which month?"),
+                 ("human", "July"), ("ai", "Which metric?")]
+        self.assertEqual(interpretations.recent(turns), turns[:1] + turns[2:])
+        turns[3] = ("ai", "Understood: Sales.")
+        self.assertEqual(interpretations.recent(turns), turns[:1] + turns[2:3] + turns[-4:])
 
     async def test_followup(self):
         self.answer(clarification_question="Which period?")
@@ -90,6 +148,56 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.provider.call_count, 2)
         self.assertIn("broken", self.provider.call_args.kwargs["messages"][-2]["content"])
 
+    async def test_repeated_schema_error_is_specific_and_private(self):
+        self.provider.side_effect = groq.BadRequestError("private", response=httpx.Response(
+            400, request=httpx.Request("POST", "https://example.com")),
+            body={"code": "json_validate_failed", "failed_generation": "private"})
+        result = await self.send("Show sales")
+        self.assertEqual(self.provider.call_count, 2)
+        self.assertIn("after two attempts", result.text)
+        self.assertNotIn("private", result.text)
+
+    async def test_rate_limit_shared_with_workflows_and_expires(self):
+        from unittest.mock import AsyncMock
+        from app.services.rate_limit import Cooldown
+        error = groq.RateLimitError("private", response=httpx.Response(
+            429, headers={"Retry-After": "7.2"}, request=httpx.Request("POST", "https://example.com")),
+            body={"error":{"message":"private org reached tokens per minute. Try again in 9s."}})
+        self.answer()
+        self.provider.side_effect = [error, self.provider.return_value]
+        with patch("app.services.rate_limit.monotonic", return_value=100) as clock:
+            first = await self.send("Check sales")
+            self.assertEqual(first.status_code, 429)
+            self.assertEqual(first.headers["retry-after"], "8")
+            self.assertIn("tokens per minute", first.text)
+            self.assertNotIn("private", first.text)
+            clock.return_value = 103
+            again = await self.send("Check sales")
+            self.assertEqual(again.headers["retry-after"], "5")
+            chain = AsyncMock()
+            with self.assertRaises(Cooldown):
+                await llm.validated_call(chain, {}, str)
+            chain.ainvoke.assert_not_awaited()
+            self.assertEqual(self.provider.call_count, 1)
+            clock.return_value = 108
+            self.assertEqual((await self.send("Check sales")).status_code, 200)
+
+    async def test_workflow_rate_limit_blocks_chat(self):
+        from unittest.mock import AsyncMock
+        from app.services.rate_limit import Cooldown
+        chain = AsyncMock()
+        chain.ainvoke.side_effect = groq.RateLimitError("private", response=httpx.Response(
+            429, request=httpx.Request("POST", "https://example.com")),
+            body={"message":"requests per day. Please try again in 1h2m3.4s."})
+        with self.assertRaises(Cooldown):
+            await llm.validated_call(chain, {}, str)
+        chain.ainvoke.assert_awaited_once()
+        result = await self.send("Check sales")
+        self.assertEqual(result.status_code, 429)
+        self.assertIn("requests per day", result.text)
+        self.assertEqual(result.headers["retry-after"], "3724")
+        self.provider.assert_not_called()
+
     async def test_provider_errors(self):
         req = httpx.Request("POST", "https://example.com")
         for exc, code in [(groq.AuthenticationError, 401), (groq.RateLimitError, 429)]:
@@ -97,6 +205,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             result = await self.send("Sales")
             self.assertEqual(result.status_code, 503 if code == 401 else 429)
             self.assertNotIn("private", result.text)
+        llm.quota.until = 0
         for exc, code in [(groq.APIConnectionError, 503), (groq.APITimeoutError, 504)]:
             self.provider.side_effect = exc(request=req)
             self.assertEqual((await self.send("Sales")).status_code, code)

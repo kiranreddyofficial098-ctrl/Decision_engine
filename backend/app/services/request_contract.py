@@ -1,0 +1,321 @@
+"""Provider-specific constraints and lossless normalization before validation."""
+import calendar
+from datetime import date, timedelta
+import json
+import re
+from app.schemas.research import START, END
+from pydantic import ValidationError
+from app.agents.registry import registry
+from app.agents.semantics import (ground_extremes, ground_ranked_advice, ground_ranked_subset,
+                                  ground_supplier_lookup, ground_unranked_advice)
+from app.services.thresholds import ground_thresholds
+from app.schemas.business_request import BusinessRequest
+from app.services.diagnostics import InvalidChoice, validation_issues
+
+
+def constrain(shape):
+    props, defs = shape["properties"], shape["$defs"]
+    props["departments"]["items"]["enum"] = sorted(registry.departments)
+
+    def restrict(field, names):
+        options = sorted(set(names))
+        if "anyOf" in field:
+            field["anyOf"] = ([{"type": "string", "enum": options}] if options else []) + [{"type": "null"}]
+        else:
+            field["enum"] = options
+
+    def section(name, definition, choices):
+        if choices:
+            return defs[definition]["properties"]
+        del props[name], defs[definition]
+
+    ranks = registry.rankers()
+    rank = section("rankings", "Ranking", ranks)
+    if rank:
+        restrict(rank["entity"], ranks)
+        restrict(rank["within"], ranks)
+        metrics = {m for _, c in ranks.values() for m in c.ranking.metrics}
+        # Provider validation runs before Python can canonicalize equivalent names.
+        restrict(rank["metric"], metrics | {alias for alias, key in ALIASES.items() if key in metrics})
+        restrict(rank["per"], (g for _, c in ranks.values() for g in c.ranking.groups))
+    filters = registry.filters(registry.departments)
+    extra = section("filters", "DepartmentFilter", filters)
+    if extra:
+        restrict(extra["name"], filters)
+    measures = registry.measures()
+    condition = section("conditions", "Condition", measures)
+    if condition:
+        for key in ("metric", "reference_metric"):
+            restrict(condition[key], measures)
+
+
+ALIASES = {"gross_profit": "profit", "sales_growth_pct": "sales_growth", "units_change_pct": "sales_growth",
+           "gross_margin_pct": "gross_margin", "units": "units_sold",
+           "revenue_inr": "revenue", "stock": "current_stock"}
+SYMBOLS = {">": "gt", ">=": "gte", "<": "lt", "<=": "lte", "=": "eq", "==": "eq"}
+
+
+def normalize(data):
+    if not isinstance(data, dict):
+        return data
+    measures = registry.measures()
+    ranks = registry.rankers()
+    for key in ("departments", "metrics", "products", "categories", "filters", "rankings", "conditions"):
+        items = data.get(key)
+        if not isinstance(items, list):
+            continue
+        clean = {}
+        for item in items:
+            if isinstance(item, str):
+                item = item.strip()
+                if key == "departments" and item.lower() in registry.departments:
+                    item = item.lower()
+                if key == "metrics" and item not in measures:
+                    item = ALIASES.get(item, item)
+            if isinstance(item, dict) and key in ("conditions", "rankings"):
+                owner = ranks.get(item["entity"]) if isinstance(item.get("entity"), str) else None
+                allowed = owner[1].ranking.metrics if key == "rankings" and owner else measures
+                for field in ("metric", "reference_metric"):
+                    name = item.get(field)
+                    if isinstance(name, str) and name not in allowed and ALIASES.get(name) in allowed:
+                        item[field] = ALIASES.get(name, name)
+                if key == "conditions" and isinstance(item.get("operator"), str):
+                    item["operator"] = SYMBOLS.get(item["operator"], item["operator"])
+                if key == "rankings" and isinstance(item.get("entity"), str):
+                    if owner and item.get("metric") is None and owner[1].ranking.default_metric:
+                        item["metric"] = owner[1].ranking.default_metric
+            clean[json.dumps(item, sort_keys=True)] = item
+        data[key] = list(clean.values())
+    return data
+
+
+MONTHS = {name.lower(): n for n in range(1, 13)
+          for name in (calendar.month_name[n], calendar.month_abbr[n])}
+MONTH_NAME = re.compile(r"\b(" + "|".join(MONTHS) + r")\b", re.I)
+
+
+def resolve_month_span(message, matches, data):
+    """Map a full-month range or combined list to a single contiguous query."""
+    if re.search(r"\b(?:compare|versus|vs|separately|each|monthly|weeks?|days?|before|after|since|early|late|mid|half|previous|next|last)\b", message, re.I):
+        return
+    prefix = message[:matches[0].start()]
+    if re.search(r"\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?$", prefix, re.I):
+        return
+    combined = bool(re.search(r"\b(?:combined|together|total|overall|aggregate)\b", message, re.I))
+    periods, joins = [], []
+    for i, match in enumerate(matches):
+        end = matches[i+1].start() if i+1 < len(matches) else len(message)
+        rest = message[match.end():end]
+        year = re.match(r"\s+((?:19|20)\d{2})\b", rest)
+        if year:
+            rest = rest[year.end():]
+        if i+1 < len(matches):
+            joins.append(rest.strip().lower())
+        elif re.match(r"\s*(?:[-/0-9]|the\s+\d)", rest, re.I):
+            return
+        periods.append((MONTHS[match[0].lower()], int(year[1]) if year else None))
+    interval = len(joins) == 1 and (joins[0] in {"to", "through", "until", "-", "\u2013"} or
+                                   (joins[0] == "and" and re.search(r"\bbetween\s+$", prefix, re.I)))
+    if not interval and (not combined or not set(joins) <= {"and", "&", ",", ", and"}):
+        return
+    if re.search(r"\b(?:19|20)\d{2}\b", prefix):
+        return
+    # A trailing year qualifies a list, but an unqualified range may span New Year.
+    if not interval and periods[-1][1] and not any(y for _, y in periods[:-1]):
+        periods = [(month, periods[-1][1]) for month, _ in periods]
+    resolved = []
+    for month, year in periods:
+        candidates = [date(y, month, 1) for y in range(START.year, END.year+1)
+                      if (year is None or year == y) and START <= date(y, month, 1)
+                      and date(y, month, calendar.monthrange(y, month)[1]) <= END]
+        if len(candidates) != 1:
+            break
+        resolved.append(candidates[0])
+    if len(resolved) == len(periods):
+        first, last = min(resolved), max(resolved)
+        count = 12*(last.year-first.year) + last.month-first.month + 1
+        if (interval and resolved[0] == first) or (not interval and len(set(resolved)) == count):
+            data["start_date"] = first.isoformat()
+            data["end_date"] = last.replace(day=calendar.monthrange(last.year,last.month)[1]).isoformat()
+            if combined:
+                data["monthly"] = False
+            return
+    data["start_date"] = data["end_date"] = None
+    data["clarification_question"] = f"Which continuous month range within {START} to {END} should I use?"
+
+
+def resolve_quarter(message, data):
+    """Resolve one relative calendar quarter, leaving mixed periods alone."""
+    period = r"\b(?:last|previous)(?: completed| full)? (?:calendar )?quarter\b"
+    if len(re.findall(period, message, re.I)) != 1:
+        return
+    rest = re.sub(period, "", message, flags=re.I)
+    if MONTH_NAME.search(rest) or re.search(
+            r"\b(?:quarters?|q[1-4]|\d{4}|days?|weeks?|months?|years?|since|before|after|through|until|fiscal|starting|ending)\b", rest, re.I):
+        return
+    end = END.replace(month=1 + 3 * ((END.month - 1) // 3), day=1) - timedelta(days=1)
+    start = end.replace(month=end.month - 2, day=1)
+    data.update(start_date=start.isoformat(), end_date=end.isoformat())
+
+
+def ground_delivery_report(message, data):
+    """Only normalize unfiltered, standalone outstanding procurement listings."""
+    if data.get("write_action") or data.get("order_quantity") is not None:
+        return
+    text = " ".join(message.casefold().strip(" .?!").split())
+    status = r"(?:pending(?: delivery)?|outstanding|in transit|awaiting (?:delivery|receipt)|undelivered|not (?:yet )?(?:received|delivered))"
+    orders = r"(?:purchase orders?|pos|supplier deliveries)"
+    listing = r"(?:(?:please )?(?:show|list|find|display|which|what are)(?: me)? )?(?:all )?(?:the )?"
+    if re.fullmatch(listing + rf"(?:{status} {orders}|{orders} (?:that |which )?(?:are |is )?(?:still )?{status})", text):
+        data.update(intent="report", objective=message.strip(), departments=["inventory"],
+                    metrics=["incoming_stock"], conditions=[], rankings=[], monthly=False,
+                    population="independent", requires_dependency_planning=False,
+                    workflow_hint=None, clarification_question=None, products=[], categories=[],
+                    filters=[], supplier=None, region=None, customer=None, start_date=None, end_date=None)
+
+
+def ground_brand_report(message, data):
+    """Discard spurious conditions only for plain side-by-side brand reports."""
+    products = data.get("products")
+    if (data.get("departments") != ["sales"] or not isinstance(products, list)
+            or len(products) < 2 or data.get("rankings") or data.get("clarification_question")
+            or not isinstance(data.get("metrics"), list) or "brand_sales" not in data["metrics"]):
+        return
+    text = message.casefold()
+    for product in products:
+        if not isinstance(product, str) or not product.strip():
+            return
+        text, count = re.subn(r"(?<!\w)" + re.escape(product.casefold()) + r"(?!\w)", " ", text)
+        if not count:
+            return
+    words = set(re.findall(r"\w+|[<>=%]", text))
+    allowed = set("compare comparison versus vs between and the of sales performance for in during last previous full completed calendar quarter products brands revenue units sold profit gross by".split())
+    if words <= allowed and words.intersection({"compare", "comparison", "versus", "vs"}):
+        data.update(intent="report", conditions=[], objective=message.strip(),
+                    requires_dependency_planning=False, population="independent")
+
+
+def resolve_month(message, data):
+    """Anchor a single full calendar month to the available snapshot before validation."""
+    if not isinstance(data, dict) or data.get("intent") not in ("analysis", "report", "recommendation"):
+        return
+    matches = list(MONTH_NAME.finditer(message))
+    if len(matches) > 1:
+        return resolve_month_span(message, matches, data)
+    if not matches:
+        return resolve_quarter(message, data)
+    match = matches[0]
+    prefix, suffix = message[:match.start()], message[match.end():]
+    # Only full-month expressions. Leave ranges, dates and partial months intact.
+    if re.search(r"\b(?:weeks?|days?|quarters?|since|between|before|after|until|through|starting|ending|half|early|late|mid|yesterday|today)\b", message, re.I):
+        return
+    if re.search(r"\b(?:from|last|next|previous|\d{1,2}(?:st|nd|rd|th)?(?: of)?)\s+$", prefix, re.I):
+        return
+    if re.match(r"^\s*[-/0-9]", suffix) and not re.match(r"^\s+\d{4}\b", suffix):
+        return
+    if re.search(r"\b\d{4}[-/]\d", message) or re.match(r"^\s+(?:i|we|you|the \d+)\b", suffix, re.I):
+        return
+    if not (re.search(r"\b(?:in|for|during|of|use|to)\s+$", prefix, re.I)
+            or not prefix.strip() or re.match(r"\s+(?:sales|orders|revenue|profit)\b", suffix, re.I)):
+        return
+    years = re.findall(r"\b(?:19|20)\d{2}\b", message)
+    if years and (len(years) != 1 or not re.match(r"^\s+" + years[0] + r"\b",suffix)):
+        return
+    month = MONTHS[match[0].lower()]
+    ranges = []
+    for year in range(START.year, END.year+1):
+        first, last = date(year,month,1), date(year,month,calendar.monthrange(year,month)[1])
+        if START <= first and last <= END and (not years or int(years[0]) == year):
+            ranges.append((first,last))
+    if len(ranges) == 1:
+        data["start_date"], data["end_date"] = (d.isoformat() for d in ranges[0])
+    else:
+        data["start_date"] = data["end_date"] = None
+        data["clarification_question"] = f"Which month within {START} to {END} should I use?"
+
+
+def ground_entity_report(message, data):
+    """Product comparisons do not apply to standalone customer/order listings."""
+    if not isinstance(data, dict) or data.get("intent") not in ("report", "analysis") or not data.get("conditions"):
+        return
+    if data.get("rankings") or data.get("products") or data.get("categories") or data.get("clarification_question"):
+        return
+    if data.get("departments") != ["sales"] or not re.search(r"\b(?:customers?|orders?)\b", message, re.I):
+        return
+    # Accept only a simple listing with optional location and month, never compound
+    # questions, numerical thresholds, or customer-level performance comparisons.
+    text = re.sub(r"^\s*\d+[.)]\s*", "", message.lower())
+    region = data.get("region")
+    if isinstance(region, str) and region.strip():
+        text = re.sub(r"\b" + re.escape(region.lower()) + r"\b", "", text)
+    text = MONTH_NAME.sub("", text)
+    words = set(re.findall(r"\w+|[<>=%]", text))
+    listing = set("which what who show list give find all the me of in for from during placed made bought customer customers order orders history purchases".split())
+    if words and words <= listing and words.intersection({"show", "list", "find", "which", "what", "who", "give"}):
+        data.update(conditions=[], monthly=False, intent="report", objective=message.strip(),
+                    metrics=["customer_orders"], population="independent", requires_dependency_planning=False)
+
+
+class RequestParser:
+    """One instance per request. Lock valid fields across a single correction."""
+    def __init__(self, message="", history=()):
+        self.has_history = bool(history)
+        self.message = message
+        self.locked = {}
+        self.hint = ""
+        self.minimum_sizes = {}
+
+    def parse(self, content):
+        try:
+            data = normalize(json.loads(content))
+            resolve_month(self.message, data)
+            if (not self.has_history and isinstance(data, dict)
+                    and data.get("intent") in ("report", "analysis")):
+                ground_brand_report(self.message, data)
+                ground_delivery_report(self.message, data)
+            ground_thresholds(self.message, data, registry.measures())
+            if isinstance(data, dict):
+                ground_supplier_lookup(self.message, data)
+                if not self.has_history:
+                    ground_unranked_advice(self.message, data)
+                    ground_ranked_advice(self.message, data)
+                ground_ranked_subset(self.message, data)
+            ground_extremes(self.message, data)
+            if not self.has_history:
+                ground_entity_report(self.message, data)
+        except json.JSONDecodeError:
+            return BusinessRequest.model_validate_json(content)
+        try:
+            result = BusinessRequest.model_validate(data)
+        except ValidationError as error:
+            if isinstance(data, dict):
+                issues = validation_issues(error)
+                if (data.get("intent") in ("analysis", "report", "recommendation") and issues
+                        and all(i["code"] in {"invalid_group_scope", "unsupported_group"} for i in issues)):
+                    # A structural limitation needs user input, not a rewritten ranking.
+                    return BusinessRequest.model_validate(dict(data, rankings=[], clarification_question=(
+                        "I cannot combine those grouping dimensions. Which single grouping should I use? "
+                        + registry.ranking_help())))
+                paths = [i["field"] for i in issues]
+                fields = {p.split(".")[0] for path in paths for p in path.split(",")}
+                if "$" not in fields or all(e["type"] == "extra_forbidden" or e["loc"] for e in error.errors()):
+                    self.locked = {k: v for k, v in data.items() if k in BusinessRequest.model_fields
+                                   and k not in fields and not (k == "clarification_question" and v is None)}
+                self.minimum_sizes = {k: len(data[k]) for k in ("conditions", "rankings", "filters")
+                                      if k in fields and isinstance(data.get(k), list)}
+                self.hint = "Correct only " + ", ".join(paths) + ". Preserve all valid fields."
+                if "departments" in fields:
+                    self.hint += f" Allowed departments: {registry.departments}."
+                if "conditions" in fields:
+                    self.hint += f" Metrics: {sorted(registry.measures())}. Operators: gt,gte,lt,lte,eq."
+                if "rankings" in fields:
+                    self.hint += registry.ranking_help()
+                if "filters" in fields:
+                    self.hint += f" Allowed filters: {sorted(registry.filters(registry.departments))}."
+            raise
+        if any(k not in data or data[k] != v for k, v in self.locked.items()):
+            raise InvalidChoice("Correction changed valid request fields")
+        if not result.clarification_question and any(
+                len(getattr(result, k)) < size for k, size in self.minimum_sizes.items()):
+            raise InvalidChoice("Correction changed the number of constraints")
+        return result

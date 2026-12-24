@@ -127,3 +127,11 @@ small{font-size:10px}
 .review details{margin-top:12px}
 .workflow .answer-summary{font-size:15px;color:#28264c;line-height:1.65}
 @media(max-width:560px){header{gap:6px}header button{padding:6px;font-size:12px}}
+
+.provider-picker,.provider-picker label{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.provider-picker{margin:0 3px 9px;justify-content:space-between;font-size:12px;color:#60637a}
+.provider-picker label{font-weight:600;color:#41445c}
+.provider-picker select{font:inherit;background:white;color:#483cb0;border:1px solid #d8d9ea;border-radius:9px;padding:6px 9px;cursor:pointer}
+.provider-picker select:focus-visible{outline:2px solid var(--accent)}
+.source-name{font-size:11px;color:#646780;margin-left:6px}
+@media(max-width:560px){.provider-picker{gap:5px;font-size:11px}}

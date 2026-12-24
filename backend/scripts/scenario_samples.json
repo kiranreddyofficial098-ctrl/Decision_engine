@@ -1,0 +1,260 @@
+{
+  "21.1": {
+    "intent": "analysis",
+    "objective": "Find products with a gross margin above 25% but fewer than 15 units remaining.",
+    "departments": [
+      "sales",
+      "inventory"
+    ],
+    "metrics": [
+      "gross_margin",
+      "current_stock"
+    ],
+    "products": [],
+    "categories": [],
+    "customer": null,
+    "supplier": null,
+    "region": null,
+    "workflow_hint": null,
+    "requires_dependency_planning": false,
+    "population": "independent",
+    "filters": [],
+    "conditions": [
+      {
+        "metric": "gross_margin",
+        "operator": "gt",
+        "value": 25.0,
+        "reference_metric": null
+      },
+      {
+        "metric": "current_stock",
+        "operator": "lt",
+        "value": 15.0,
+        "reference_metric": null
+      }
+    ],
+    "rankings": [],
+    "write_action": null,
+    "order_quantity": null,
+    "monthly": false,
+    "start_date": null,
+    "end_date": null,
+    "clarification_question": null
+  },
+  "22.1": {
+    "intent": "analysis",
+    "objective": "Identify products whose sales have declined by more than 30% over the last three months and whose stock exceeds the maximum stock level.",
+    "departments": [
+      "sales",
+      "inventory"
+    ],
+    "metrics": [
+      "sales_growth",
+      "current_stock",
+      "max_stock_level"
+    ],
+    "products": [],
+    "categories": [],
+    "customer": null,
+    "supplier": null,
+    "region": null,
+    "workflow_hint": "excess_inventory",
+    "requires_dependency_planning": false,
+    "population": "independent",
+    "filters": [],
+    "conditions": [
+      {
+        "metric": "sales_growth",
+        "operator": "lt",
+        "value": -30.0,
+        "reference_metric": null
+      },
+      {
+        "metric": "current_stock",
+        "operator": "gt",
+        "value": null,
+        "reference_metric": "max_stock_level"
+      }
+    ],
+    "rankings": [],
+    "write_action": null,
+    "order_quantity": null,
+    "monthly": true,
+    "start_date": "2026-09-01",
+    "end_date": "2026-11-30",
+    "clarification_question": null
+  },
+  "23.1": {
+    "intent": "analysis",
+    "objective": "Identify products with >50 units sold in November and current_stock <10",
+    "departments": [
+      "sales",
+      "inventory"
+    ],
+    "metrics": [
+      "units_sold",
+      "current_stock"
+    ],
+    "products": [],
+    "categories": [],
+    "customer": null,
+    "supplier": null,
+    "region": null,
+    "workflow_hint": null,
+    "requires_dependency_planning": false,
+    "population": "independent",
+    "filters": [],
+    "conditions": [
+      {
+        "metric": "units_sold",
+        "operator": "gt",
+        "value": 50.0,
+        "reference_metric": null
+      },
+      {
+        "metric": "current_stock",
+        "operator": "lt",
+        "value": 10.0,
+        "reference_metric": null
+      }
+    ],
+    "rankings": [],
+    "write_action": null,
+    "order_quantity": null,
+    "monthly": false,
+    "start_date": "2026-11-01",
+    "end_date": "2026-11-30",
+    "clarification_question": null
+  },
+  "24.1": {
+    "intent": "analysis",
+    "objective": "Identify products with gross margin below 10% and inventory above reorder level",
+    "departments": [
+      "sales",
+      "inventory"
+    ],
+    "metrics": [
+      "gross_margin",
+      "current_stock",
+      "reorder_level"
+    ],
+    "products": [],
+    "categories": [],
+    "customer": null,
+    "supplier": null,
+    "region": null,
+    "workflow_hint": null,
+    "requires_dependency_planning": false,
+    "population": "independent",
+    "filters": [],
+    "conditions": [
+      {
+        "metric": "gross_margin",
+        "operator": "lt",
+        "value": 10.0,
+        "reference_metric": null
+      },
+      {
+        "metric": "current_stock",
+        "operator": "gt",
+        "value": null,
+        "reference_metric": "reorder_level"
+      }
+    ],
+    "rankings": [],
+    "write_action": null,
+    "order_quantity": null,
+    "monthly": false,
+    "start_date": "2025-12-01",
+    "end_date": "2026-11-30",
+    "clarification_question": null
+  },
+  "25.1": {
+    "intent": "analysis",
+    "objective": "Find products with sales growth exceeding 20% and stock below their safety stock.",
+    "departments": [
+      "sales",
+      "inventory"
+    ],
+    "metrics": [
+      "sales_growth",
+      "current_stock",
+      "safety_stock"
+    ],
+    "products": [],
+    "categories": [],
+    "customer": null,
+    "supplier": null,
+    "region": null,
+    "workflow_hint": null,
+    "requires_dependency_planning": false,
+    "population": "independent",
+    "filters": [],
+    "conditions": [
+      {
+        "metric": "sales_growth",
+        "operator": "gt",
+        "value": 20.0,
+        "reference_metric": null
+      },
+      {
+        "metric": "current_stock",
+        "operator": "lt",
+        "value": null,
+        "reference_metric": "safety_stock"
+      }
+    ],
+    "rankings": [],
+    "write_action": null,
+    "order_quantity": null,
+    "monthly": true,
+    "start_date": null,
+    "end_date": null,
+    "clarification_question": null
+  },
+  "26.1": {
+    "intent": "recommendation",
+    "objective": "Recommend products for a clearance sale based on declining demand and excess inventory over the last 120 days.",
+    "departments": [
+      "sales",
+      "inventory"
+    ],
+    "metrics": [
+      "units_sold",
+      "revenue",
+      "current_stock",
+      "max_stock_level",
+      "sales_growth"
+    ],
+    "products": [],
+    "categories": [],
+    "customer": null,
+    "supplier": null,
+    "region": null,
+    "workflow_hint": null,
+    "requires_dependency_planning": false,
+    "population": "independent",
+    "filters": [],
+    "conditions": [
+      {
+        "metric": "sales_growth",
+        "operator": "lt",
+        "value": 0.0,
+        "reference_metric": null
+      },
+      {
+        "metric": "current_stock",
+        "operator": "gt",
+        "value": null,
+        "reference_metric": "max_stock_level"
+      }
+    ],
+    "rankings": [],
+    "write_action": null,
+    "order_quantity": null,
+    "monthly": true,
+    "start_date": "2026-08-03",
+    "end_date": "2026-11-30",
+    "clarification_question": null
+  }
+}

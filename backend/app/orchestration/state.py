@@ -1,5 +1,6 @@
 from typing import Literal
 from uuid import UUID, uuid4
+from app.services.providers import Provider, mode
 
 from pydantic import BaseModel, Field
 
@@ -8,6 +9,7 @@ from app.schemas.execution_plan import ExecutionPlan
 
 
 class WorkflowSummary(BaseModel):
+    provider: Provider = Field(default_factory=mode.get)
     workflow_id: UUID = Field(default_factory=uuid4)
     status: Literal["pending", "planning", "running", "waiting_for_approval",
                     "completed", "failed", "cancelled"] = "pending"

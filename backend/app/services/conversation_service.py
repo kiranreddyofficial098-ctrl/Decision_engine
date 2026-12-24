@@ -9,6 +9,7 @@ from app.orchestration.graph import initialize_workflow
 from app.orchestration.events import remember
 from app.orchestration.state import WorkflowSummary
 from app.services.llm_service import understand
+from app.services.providers import using
 
 _sessions = {}
 _lock = Lock()
@@ -22,7 +23,12 @@ class ConversationMissing(Exception):
     pass
 
 
-def chat(payload: ChatInput) -> ChatResponse:
+def chat(payload: ChatInput, *, reuse=False) -> ChatResponse:
+    with using(payload.provider):
+        return _chat(payload, reuse)
+
+
+def _chat(payload, reuse):
     cid = payload.conversation_id or uuid4()
     with _lock:
         cutoff = monotonic() - 1800
@@ -32,9 +38,11 @@ def chat(payload: ChatInput) -> ChatResponse:
         previous = _sessions.get(cid)
         if payload.conversation_id and not previous:
             raise ConversationMissing
+        if previous and previous[2] != payload.provider:
+            raise ConversationConflict
         history = previous[1] if previous else []
 
-    request = understand(payload.message, history)
+    request = understand(payload.message, history, reuse=reuse)
     if (request.intent == "analysis" and not request.metrics
             and "perform" in request.objective.lower()):
         request.clarification_question = "Which measure should I use, such as declining sales, low margins or excess inventory?"
@@ -60,7 +68,7 @@ def chat(payload: ChatInput) -> ChatResponse:
     if status == "understood":
         state = initialize_workflow(cid, payload.message, request)
         workflow = WorkflowSummary.model_validate(state.model_dump())
-    response = ChatResponse(conversation_id=cid, status=status, request=request, message=reply,
+    response = ChatResponse(provider=payload.provider, conversation_id=cid, status=status, request=request, message=reply,
                             workflow=workflow,
                             requires_clarification=bool(question), requires_approval=approval)
     turns = history + [("human", payload.message), ("ai", reply)]
@@ -71,5 +79,5 @@ def chat(payload: ChatInput) -> ChatResponse:
             remember(state)
         if len(_sessions) >= 256 and not previous:
             del _sessions[min(_sessions, key=lambda k: _sessions[k][0])]
-        _sessions[cid] = (monotonic(), turns[-12:])
+        _sessions[cid] = (monotonic(), turns[-12:], payload.provider)
     return response

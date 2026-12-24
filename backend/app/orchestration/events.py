@@ -1,6 +1,9 @@
 """Single-process workflow records. HTTP and WebSocket clients share snapshots."""
 import asyncio
 import groq
+from app.services.providers import using, LocalError
+from app.services.diagnostics import trace, trace_id
+from app.services.rate_limit import Cooldown, quota
 from datetime import datetime, timezone
 from threading import Lock
 from time import monotonic
@@ -16,6 +19,7 @@ TERMINAL = {"completed", "failed", "cancelled", "waiting_for_approval"}
 
 class Job:
     def __init__(self, state):
+        self.trace_id = trace_id.get()
         self.state = state
         self.events = []
         self.changed = asyncio.Event()
@@ -38,18 +42,24 @@ class Job:
 
     def snapshot(self):
         data = self.state.model_dump(mode="json", exclude={"business_request", "latest_message"})
+        blocked = quota.current() if self.state.provider != "ollama" else None
+        if blocked:
+            data["cooldown"] = {"seconds": blocked.seconds, "reason": blocked.reason}
         return dict(**data, mode="simulation", events=self.events.copy())
 
     def start(self):
         if self.state.status == "pending":
             self.state.status = "planning"
             self.emit("workflow_started")
-            self.runner = asyncio.create_task(self.run())
+            # The workflow starts in a different HTTP request. Tasks inherit this context.
+            with trace(self.trace_id):
+                self.runner = asyncio.create_task(self.run())
 
     async def run(self):
         try:
-            async with asyncio.timeout(75):
-                output = await orchestrate(self.state, self.emit)
+            with using(self.state.provider):
+                async with asyncio.timeout(75 if self.state.provider == "groq" else 600):
+                    output = await orchestrate(self.state, self.emit)
             # Graph output may serialize nested models. Early exits return partial state.
             self.state = WorkflowState.model_validate(self.state.model_dump() | output)
             req = self.state.business_request
@@ -83,11 +93,14 @@ class Job:
         except InvalidChoice:
             self.state.errors.append("Could not connect the selected tools safely. Specify which products to select first.")
             self.state.status = "failed"
+        except LocalError as exc:
+            self.state.errors.append(str(exc))
+            self.state.status = "failed"
         except groq.BadRequestError:
             self.state.errors.append("Groq rejected a planning request. Check the selected model and structured output settings.")
             self.state.status = "failed"
-        except groq.RateLimitError:
-            self.state.errors.append("Groq rate limit reached during planning. Retry the request later.")
+        except (Cooldown, groq.RateLimitError) as exc:
+            self.state.errors.append(str(exc) if isinstance(exc, Cooldown) else "Groq rate limit reached during planning.")
             self.state.status = "failed"
         except Exception as exc:
             self.state.errors.append(f"Workflow stopped ({type(exc).__name__}).")

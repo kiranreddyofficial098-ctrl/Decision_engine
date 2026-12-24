@@ -17,7 +17,9 @@ export default function Results({task,table}){
   const size=8
   const pages=Math.ceil(rows.length/size)
   const q=task.parameters
-  const filters=[...q.products,...q.categories,q.region,q.customer,q.supplier].filter(Boolean)
+  const departmentFilters=Object.entries(q.filters ?? {}).map(([name,values]) =>
+    name.replaceAll('_',' ') + ' = ' + values.join(', '))
+  const filters=[...q.products,...q.categories,q.region,q.customer,q.supplier,...departmentFilters].filter(Boolean)
   return <section className="results">
     <div className="row"><Database size={16}/><strong>{task.capability.replace(/^get_/,'').replaceAll('_',' ')}</strong>
       <span>{table.rows.length} rows</span></div>

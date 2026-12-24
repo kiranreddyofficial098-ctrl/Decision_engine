@@ -83,7 +83,7 @@ class Coordination(unittest.IsolatedAsyncioTestCase):
     async def test_false_negative_and_missing_department(self):
         result = await self.run_goal(departments=["inventory"])
         self.assertEqual(result["status"], "completed")
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.inputs["get_stock_levels"].products, ("PRD004", "PRD002"))
         self.assertLess(self.events.index(("task_completed", "T1")), self.events.index(("task_started", "T2")))
 
@@ -91,7 +91,7 @@ class Coordination(unittest.IsolatedAsyncioTestCase):
         self.responses = [dict(links=[link("T2", "T1")])]
         await self.run_goal(LOW)
         self.assertEqual(self.inputs["get_sales_history"].products, ("PRD004", "PRD002"))
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.calls), 1)
 
     async def test_parallel(self):
         self.barrier = Barrier(2)
@@ -131,22 +131,24 @@ class Coordination(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.calls), 3)
         self.calls.clear()
         await self.run_goal(TOP, True, intent="recommendation")
-        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(len(self.calls), 3)
 
     async def test_correction_only_repeats_links(self):
-        self.responses.insert(0, dict(links=[link(), link("T2", "T1")]))
-        await self.run_goal(TOP, True, intent="recommendation")
+        self.tools["sales"].append("get_revenue")
+        self.responses = [dict(links=[link(target="T3"), link("T3", "T1")]), dict(links=[link(target="T3")])]
+        await self.run_goal(TOP + " and independently report total revenue", True, intent="recommendation")
         self.assertEqual(len(self.calls), 5)
         self.assertIn("Circular dependency", self.calls[-1][1])
-        self.assertIn('"source_task": "T2"', self.calls[-1][1])
+        self.assertIn('"source_task": "T3"', self.calls[-1][1])
         self.assertEqual(self.events.count(("plan_retry", None)), 1)
 
     async def test_invalid_links_never_dispatch(self):
+        self.tools["sales"].append("get_revenue")
         for links in [[], [link("T9")], [link(target="T9")], [link(field="units")],
                       [link(dest="monthly")], [link(), link()], [link("T2", "T1")], [link("T2")]]:
             self.responses = [dict(links=links)] * 2
             with self.subTest(links=links), self.assertRaises(InvalidChoice):
-                await self.run_goal()
+                await self.run_goal(TOP + " and independently report total revenue", True, intent="recommendation")
             self.assertFalse(self.responses)
             self.assertFalse(self.inputs)
 

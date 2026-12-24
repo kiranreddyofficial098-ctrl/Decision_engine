@@ -457,6 +457,284 @@ Phase 6 persists only review records, their audit events and approved simulated 
 
 ## 16. Progress log
 
+### Combined calendar months and explicit month ranges
+
+Qwen3 selected September and October 2025 outside the December 2025 to November 2026 snapshot. The shared request parser now resolves unambiguous full-month spans and contiguous combined lists from the original message before date validation. Combined requests disable monthly grouping. Explicit out-of-range years and disjoint combined lists prompt clarification. The parser leaves comparisons and partial dates to the existing interpretation path.
+
+Scenario 7 completed with one local model call in about 20 seconds. All five revenue totals matched an independent calculation over delivered orders from 1 September through 31 October 2026. Regression checks include a December to February span, an explicit year, disjoint months and the observed invalid model dates. All 186 backend tests passed.
+
+
+### Multiple extremes in a single sales report
+
+The request parser checks explicit minimum and maximum phrases in the original question before accepting model rankings. For one category or region breakdown with multiple supported measures, it verifies the measures against the registered capability and requests all grouped totals once. Python compares each metric independently and intersects the sets of winners, retaining ties. This avoids limiting the data to one ranking before checking another. Nested scopes, product comparisons, writes and recommendations are excluded from this correction.
+
+Live Ollama checks covered category profit versus sales volume and October regional revenue versus units. The original request returned Laptops for highest gross profit and Wearables for lowest sales volume, with no common winner. All 184 backend tests passed.
+
+
+### Named months and customer reports
+
+A live Qwen3 replay of scenario 4 exposed two interpretation errors missed by the original fixture. The model chose October 2025 and supplied an unrelated growth condition. For a single unambiguous full month, the parser resolves dates within the snapshot before validation. Explicit out-of-range years prompt clarification. Standalone customer and order listings with simple wording discard unsupported product conditions. Follow-ups and explicit comparisons retain their conditions.
+
+The local dashboard workflow returned 43 distinct Maharashtra customers for October 2026, matching an independent count across 97 orders. All 182 backend tests passed. This live check covers the standalone question.
+
+
+### Before Phase 10 - comparison reliability and local reasoning
+
+Both providers share comparison instructions. The request parser checks explicit metric-first numeric thresholds against registered measure names, aliases and units before Pydantic checks the plan. Percentages use percentage points, amounts use INR and quantities use counts. A unique numeric condition can be corrected without another model call. Missing or ambiguous matches use the existing validation feedback budget. Incompatible explicit units prompt clarification. Write requests bypass this step. This does not cover every paraphrase, implicit comparison or ranking.
+
+For new measures, declare the unit and optional aliases on Measure. Shared rules live in backend/app/prompts/request_prompt.py and backend/app/services/thresholds.py.
+
+Optional selective Qwen thinking can be enabled with `OLLAMA_SELECTIVE_THINKING=1` in the root .env followed by a backend restart. It applies to initial interpretation of compound comparisons, nested rankings and selected grouped or dependent rankings. Correction attempts and downstream calls stay in fast mode. Default is off because a live grouped ranking exhausted 1600 tokens in 174 seconds before producing valid JSON. The local margin check produced gross_margin lt 15 on the first attempt in fast mode. These settings do not increase the two-attempt limit or change approval controls.
+
+### Before Phase 10 - brand comparisons and relative quarters
+
+Both prompts distinguish side-by-side brand sales from numeric product filters. For a standalone plain brand comparison, the parser can remove invented conditions when the model identifies brand_sales and the named products match the message. Explicit thresholds and follow-ups bypass this cleanup. A single last or previous quarter uses the completed calendar quarter before the snapshot quarter, July through September 2026 here. Mixed periods are left for interpretation. A local replay selected get_brand_sales directly and the MongoDB tool returned 62 Sony units and 45 JBL units.
+
+### Before Phase 10 - outstanding supplier deliveries
+
+Both providers distinguish existing purchase orders from new orders and customer sales. Plain standalone outstanding procurement listings discard invented stock thresholds and route directly to get_incoming_stock. Requests with additional conditions or conversation history bypass that parser cleanup. MongoDB includes Ordered and In Transit, excluding Received. A live Ollama workflow on the November 30 snapshot returned PO00013, 25 units in transit.
+
+### Before Phase 10 - sales evidence for inventory filters
+
+When an inventory comparison also requests product sales, objective normalization checks the original message and requested metrics so a shortened model objective cannot silently omit the Sales department for supported requests. The planner reads product sales and stock in parallel. The summary pairs plain sales totals and inventory findings by product ID while keeping separate evidence in the dashboard. An inventory-only request still works without Sales.
+
+Scenario 14 returned OnePlus Nord CE4 with 2 units on hand against safety stock of 3, 52 units sold and INR 1,299,948 in delivered revenue from 2 October through 30 November 2026. The original omission did not recur on a fresh Hybrid replay. A regression fixture simulates missing Sales routing and checks that unrelated products are excluded. All 199 backend tests passed.
+
+### Before Phase 10 - recommendations based on product filters
+
+For standalone advice with product conditions, the parser removes an unrequested single ungrouped product ranking when the message has no detected count, grouping or ordering requirement. Numeric time windows do not count as result limits. Follow-ups retain context. A regression test injects the unwanted ranking and checks both conditions and the resulting Sales and Inventory reads.
+
+The live Hybrid clearance check used delivered units from 3 August through 30 November 2026 and current stock. Samsung Galaxy S24 sold 6, 5, 4 and 3 units across those calendar months, with August partial. Stock was 80 against a maximum of 50. Clearance review is advisory. All 202 backend tests passed.
+
+### Before Phase 10 - replenishment after grouped rankings
+
+For standalone ranked-product advice, a model-inferred reorder or safety threshold should not narrow the candidate list before ranking. Explicit stock constraints remain subject to validation. Ranking normalization reads counts before or after ranking words and keeps units sold distinct from a subsequent revenue metric.
+
+The live Hybrid replay ranked two categories per region by units and two products per selected category by revenue. An independent delivered-order calculation confirmed the rankings. Sixteen regional positions represented seven distinct products. Company-wide replenishment recommended nine OnePlus Nord CE4 units. The test stopped at approval review and placed no orders. All 201 backend tests passed.
+
+### Before Phase 10 - supplier lookups for ranked products
+
+When the request asks to identify the suppliers of ranked products, the product ranking supplies IDs to get_supplier_details. A lookup-only request discards a redundant supplier ranking before group validation. Explicit supplier rankings retain their own validation. The response joins supplier names by product ID and retains each ranking path. A live Hybrid replay returned three products by gross profit for each of six categories and 18 supplier matches.
+
+### Before Phase 10 - ranking an inventory subset
+
+The parser recognizes a single product ranking over a named low-stock or overstocked subset. When the model also supplies the exact comparison implemented by the inventory tool (current stock at or below reorder level, or above maximum stock), that tool enforces the condition before Sales ranks its product IDs. This avoids a repeated clarification about separating comparisons from rankings. Additional thresholds and unsupported combinations still require clarification. Tests check both selector mappings and preservation of additional conditions.
+
+The live Hybrid replay and an independent MongoDB check found a single overstocked product on 30 November 2026. Samsung Galaxy S24 had 80 units against a maximum of 50 and INR 5,609,898 in delivered sales over the full snapshot.
+
+### Before Phase 10 - ranking vocabulary
+
+Groq validates generated JSON before Python runs. The ranking enum now includes recognized aliases only when their target metric is registered for ranking. The parser converts them to canonical IDs before entity validation. Both prompts use profit for absolute gross profit. Gross margin remains a separate percentage. A live Hybrid check ranked three products by profit and passed their three IDs to the supplier lookup.
+
+### Before Phase 10 - token optimization and manual model routing
+
+The dashboard Model menu remembers Groq, Ollama or Hybrid in local storage. New browsers default to Ollama. Change modes to start a separate conversation on the next message. Existing workflows retain their original choice. POST /chat accepts provider values `groq` (API default), `ollama` and `hybrid`. Reusing a conversation ID in another mode returns HTTP 409.
+
+| Model operation | Groq | Ollama | Hybrid |
+|---|---|---|---|
+| Interpret a request, resolve ambiguous department tools, plan dependencies | Groq | Ollama | Groq |
+| Choose analysis methods, interpret findings, prioritize recommendations | Groq | Ollama | Ollama |
+
+Hybrid sends messages and planning context to Groq. It needs the configured Groq key and local Ollama for the complete experience. Retries stay on the selected provider. Missing local analysis uses the existing limitations and rule-based fallbacks. There is no automatic cloud failover. Groq and Hybrid share their cloud cooldown. Switch to Ollama for offline use. Direct routing, calculations, live events and human approval for writes remain unchanged.
+
+Groq calls omit display-only schema titles. The interpretation prompt consolidates repeated rules. Within the existing six-exchange window, all user messages, clarification questions and approval notices are preserved. Older routine acknowledgments are omitted beyond the last two exchanges.
+
+Groq and Hybrid API requests reuse validated read interpretations for up to five minutes in a 128-entry process-local cache keyed by mode, model, exact message and full retained history. A repeated message in a changed conversation normally misses. Writes, clarifications, results and approvals are never cached. Each accepted request initializes a new workflow. Direct evaluation calls bypass reuse. Restart the backend to clear the cache. Diagnostics record the selected mode, physical provider, model and cache hits. A hit skips interpretation only. Requests already handled with one cloud call and deterministic tools may see little benefit from Hybrid.
+
+### Manual model selection - local setup
+
+Ollama runs Qwen3 4B on this PC. Groq uses the existing server-side GROQ_MODEL and GROQ_API_KEY settings.
+
+Local setup on Windows uses the following commands from a new PowerShell window if reinstalling.
+
+    winget install --id Ollama.Ollama --exact --source winget
+    ollama pull qwen3:4b
+    ollama list
+
+Open Ollama or run the following command if the local service is stopped. Do not start a second server if port 11434 is already in use.
+
+    ollama serve
+
+The backend calls the loopback Ollama chat endpoint with the same JSON schemas used for business requests and planner decisions. Local settings use a 4096-token context, temperature zero, thinking disabled and a longer timeout for the 4 GB GPU. Long histories may exceed local context. Start a fresh chat if needed. The Groq cooldown applies only to cloud requests. Diagnostic records carry provider and model names in the existing backend/logs/groq.jsonl file. Local mode does not need a Groq key. The dashboard, API and MongoDB must still be running.
+
+Live local checks on this PC completed through the Vite proxy, FastAPI, LangGraph and MongoDB. The top-three revenue query took about 20 seconds. The 90-day rising-sales and low-stock query took about 45 seconds and returned OnePlus Nord CE4 and Xiaomi Redmi Note 13. The compact local prompt explicitly distinguishes numerical limits from comparisons to a registered metric. Ollama reported a 34% CPU / 66% GPU model split. Timings depend on device load and whether the model is already loaded.
+
+The offline scenario suite uses fixtures. It does not benchmark either live model. Provider tests cover isolated histories, caching, workflow routing, correction, approval checks and connection failures.
+
+
+### Before Phase 10 - 35 scenario regression suite
+
+All 35 scenario checks passed on the standard snapshot. The 49 turns produced 43 completed workflows, three clarifications (25, 33.1 and 33.2), and three approval holds (35.1 through 35.3). No order was created or approved. The full regression run passed 174 backend tests and four frontend tests. The dashboard build also succeeded.
+
+Groq returned usable interpretations for 21 through 26 before the daily token limit blocked further live testing. Those six saved structured requests are replayed from backend/scripts/scenario_samples.json. The other 29 cases use simulated interpretations. Optional model commentary and prioritization use the offline fallback. Tests exercise real chat history, planning, dispatch, MongoDB reads, calculations and the write gate. They verify history delivery, not the live model's ability to resolve pronouns or interpret the other 29 prompts. These results do not establish a live accuracy percentage.
+
+Run from backend with the standard MongoDB snapshot available. Both commands use no Groq quota.
+
+    .\.venv\Scripts\python.exe -m scripts.scenarios
+    $env:NEXORA_SNAPSHOT_TESTS='1'
+    .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_scenarios.py
+
+Pass scenario numbers after scripts.scenarios to replay selected cases. The prompts are in backend/scripts/scenarios.txt. The snapshot assertions in backend/tests/test_scenarios.py check ranks, filters, dependencies, conversational history, stock, demand, recommendations and approval holds. Changing the seed data can change the expected answers.
+
+| Cases | Verified behavior |
+|---|---|
+| 1-5 | Catalogue price, supplier lead time, available brand stock, customers by state and outstanding deliveries. Customer states are accepted by the location filter. |
+| 6-10 | Independent profit and volume extremes, combined months, lowest regional revenue, margin thresholds and brand totals. Last quarter uses the last completed calendar quarter, July through September 2026. |
+| 11-15 | Ranked products feed supplier lookup. Low or excess inventory can filter the product population before ranking. Safety stock comparisons retain the requested sales evidence. |
+| 16-20 | Mixed metrics, directions, grouped winners, regional filters, supplier mapping, company-wide inventory and deduplicated reorder advice. Case 17 uses units sold for performance and one revenue winner across the two selected categories. |
+| 21-26 | Compound numeric conditions, empty results, time-period clarification and clearance recommendations. Cases 23 and 24 returned no matches. |
+| 27-30 | Delivery risk, replenishment, incoming cover and procurement priorities. Lead time is labeled as an estimate when no scheduled delivery exists. Stock already sufficient without incoming units is identified separately. |
+| 31-34 | Region changes, corrected months, incremental clarification and topic switching. Regional winners use company-wide demand for shared stock decisions. |
+| 35 | The original proposal, quantity change and attempted bypass all require approval. |
+
+Selected findings on this snapshot include the highest category profit in Laptops and lowest category volume in Wearables, so no category satisfies both extremes. OnePlus Nord CE4 has about 3.8 days of stock against an estimated 14-day lead time. Xiaomi Redmi Note 13 has four units on hand against a four-unit requirement before counting 25 incoming units.
+
+
+
+### Before Phase 10 - multi-level grouped dependencies
+
+This extends the earlier grouped ranking design. A capability that declares nested_groups can consume grouped parents. The first supported multi-level chain is region to category to product, followed by shared inventory, analysis and optional recommendations.
+
+1. The request specifies the immediate parent only. Category sales rank separately per region. Product sales rank within and per selected category. Unsupported grouped combinations ask for clarification. Groq schema rejections can still use the single corrective retry.
+2. The dispatcher validates upstream group_fields and creates group_paths using complete parent tuples. It keeps separate occurrences of the same category in different regions. A missing identity or truncated source blocks dependent work. Empty selections skip the read.
+3. Sales uses one batched aggregation for the child task, partitions by the exact selected tuples, and orders by the registered metric. Nested descending top-one selections include all co-leaders. Other limits retain deterministic identity tie-breaking. No model call is needed for each partition.
+4. Inventory receives distinct product IDs. The answer joins each occurrence to company-wide stock by ID. Sufficient means strictly above the reorder level. Stock at or below the threshold needs review. No regional stock quantities are inferred.
+5. Grouped reorder advice uses a separate product history read for eligible demand across regions. Quantity decisions still require safety stock, supplier lead time and incoming orders. Repeated winners receive at most one recommendation per product. Grouped priorities use deterministic business rules. A recommendation is never a purchase. Existing approval and write controls still apply.
+6. The original inventory question was checked against delivered orders for 1 December 2025 through 30 November 2026. Four regions produced 12 category groups, 15 winner rows including ties and 11 distinct products. OnePlus Nord CE4 had 2 units against a reorder level of 10. Tests in backend/tests/test_multilevel.py independently compute the winners and verify product deduplication, scope isolation and demand.
+
+
+
+### Before Phase 10 - grouped dependent ranking
+
+A report can rank children separately under each selected parent. For the three highest selling categories across all regions and the top product in each, Sales ranks categories by delivered units, passes category names through the existing dispatcher, then ranks products in one batched read. The response pairs each parent total with its winners in parent rank order. All regions are combined unless a regional grouping is requested.
+
+| Child scope | within | per |
+|---|---|---|
+| One list across selected categories | category | null |
+| Separate list for every category | null | category |
+| Separate list for each selected category | category | category |
+
+Each ranking keeps its own metric, direction and limit. Ties use the registered identity. Bottom rankings include unsold products only in their eligible groups. Products can group by category or region and categories can group by region. The registry advertises supported groups. Department handlers own partitioning and the existing typed input mappings carry the selected identifiers. No per-group model calls are needed.
+
+In the original single-level implementation, grouped results were terminal reports. The multi-level extension above now carries complete parent tuples for supported consumers. Grouping on a different dimension from the selected parent is unsupported. Existing approval rules are unchanged.
+
+
+### After Phase 9 - structured request reliability
+
+- The cached Groq request schema derives department IDs, ranking entities, metrics, parent and grouping names, extra filter names and comparison metrics from the registry. With no custom filters, the provider schema omits that field. Python still checks combinations such as entity-specific limits and compatible units. Restart the backend after changing startup registrations.
+- The request parser normalizes known aliases, comparison symbols, exact duplicates and registered ranking defaults. Conflicting bounds and incompatible comparisons fail validation. A correction receives the prior output, field guidance and allowed choices when available. For identifiable field errors the parser protects unaffected supplied top-level fields and checks for lost constraints. Malformed provider output without usable JSON cannot be compared. Two attempts remain the ceiling.
+- Product conditions combine with AND. Each uses a registered metric, gt/gte/lt/lte/eq and exactly one numeric value or reference metric. Percentages use 20 for 20%. Sales history provides units sold, INR revenue, gross margin and unit growth. Stock levels provide quantity, reorder level, safety stock and maximum. Product comparisons use read capabilities with product evidence. Custom summary adapters do not support these comparisons.
+- For rising sales with low stock, the normal path reads monthly sales and stock in parallel, joins by product ID, and requires growth above zero and stock at or below the reorder level. Growth compares first and last calendar months within the interval, including partial months. A zero baseline is undefined. Missing evidence never counts as a match. Thresholds use unrounded numbers. The dashboard displays the interpreted conditions. Separate rankings and alternatives require clarification. Conditions cannot authorize writes.
+- No additional routine model call is required. From backend, run `.\.venv\Scripts\python.exe -m scripts.evaluate_live` for a free preview. Add `--live --max-calls 4` to spend up to four Groq calls including retries. Cases rotate until the budget runs out or a blocking failure occurs. This checks understanding only and never dispatches tasks. Metrics cover first-pass success, retry recovery, selected semantic expectations, failures by field and mean tokens per call with reported usage. Null means no observations. Compare runs with the same case coverage. Offline tests do not establish live model accuracy.
+
+
+### Phase 9 completed — testing and evaluation
+
+Run the repeatable benchmark from the backend directory in PowerShell. It requires the standard local snapshot and an installed mongod executable. The path below matches this workstation.
+
+~~~powershell
+$env:NEXORA_TEST_MONGOD = 'C:\Program Files\MongoDB\Server\9.0\bin\mongod.exe'
+.\.venv\Scripts\python.exe -m scripts.evaluate --repeats 3
+~~~
+
+The runner copies the seven business collections to a throwaway loopback server, checks its process identity, and directs the application to that copy. A test Admin secret is generated in memory. Groq responses are fixed inputs. The runner exercises FastAPI chat, start, status and review endpoints, Pydantic validation, LangGraph, MongoDB tools, analysis, recommendations and approval checkpoints. No live Groq request or production approval is needed. An unexpected call or failed check produces a failing exit code. The command replaces [the report](evaluation/phase9.md) and [per-run measurements](evaluation/phase9.json).
+
+**Observed results.** All 18 runs passed across three repetitions. Each run used one simulated interpretation. Declining sales returned 24 products, low stock returned two, and rising sales combined with low stock returned two. The Sales-to-Inventory workflow passed five product IDs and the reverse workflow passed two. The November reorder recommendation was 14 units of PRD002. Each approval test rejected unauthorized access, verified the approved simulated line and supplier, and blocked duplicate review. Inventory records and the business purchase order count were unchanged.
+
+**Efficiency and collaboration.** Median local duration per scenario ranged from 12.4 to 55.7 ms through completion or the review pause. The first cold run took about 897 ms. The reorder workflow reached four simultaneous reads. All 63 dependency edges were checked for prerequisite completion, including six mapped product handoffs. The timings exclude data copying, network inference, browser rendering and human review. Repetitions measure consistency on one dataset. They cannot establish live model quality, production latency or scalability.
+
+**Correction from evaluation.** The first baseline passed five of six cases. Trend selection now intersects matching sales and inventory evidence by product ID for combined searches. Rising means positive unit growth from a nonzero first month to the final month. Low stock includes equality with the reorder level. The last 90 days start on September 2, 2026, so the first month is partial. This comparison does not require every successive month to rise. Tests cover flat and declining sales, zero baselines and stock above the threshold.
+
+**Regression checks.** 121 backend tests and four frontend monitoring tests passed. The Vite production build succeeded. Phase 10 remains pending.
+
+
+### Before Phase 9 - structured LLM diagnostics
+
+Each model attempt produces one JSON line in backend/logs/groq.jsonl. The file appears on first use, rotates at 5,000,000 bytes and retains three backups. The directory is excluded from Git. Python unittest discovery and pytest use test-operations.jsonl. The files llm.jsonl and operations.jsonl from implementation checks contain simulated calls and are not used for live monitoring.
+
+Find the 12-character diagnostic reference in the dashboard error or expand Request details for a workflow. The chat endpoint returns the full random identifier in X-Trace-ID. A new submission gets its own trace. The workflow inherits the trace across its separate start request and parallel tasks. The call_id groups the two possible attempts of one operation. Neither identifier grants access to the workflow.
+
+From the project root, replace the example reference with the value shown in the dashboard.
+
+```powershell
+$reference = 'abc123def456'
+Get-ChildItem backend/logs/groq.jsonl* -File |
+    Select-String -SimpleMatch $reference |
+    ForEach-Object { $_.Line | ConvertFrom-Json } |
+    Sort-Object timestamp |
+    Format-List timestamp, operation, department, attempt, outcome, stage, source, issues, provider_code, http_status, retry, retry_after, tokens, duration_ms
+```
+
+Operations cover business_request, department_tools, task_links, analysis_methods, interpret_findings and prioritize_actions. A Python validation error includes safe field paths and error codes when available. A provider rejection may only include the HTTP status and a recognized Groq error code. The log excludes raw messages, API keys, histories, provider error bodies, generated answers and database rows. No public log endpoint is exposed.
+
+Token counts are per attempt, including responses rejected locally. Missing counts are null, not zero. Count only provider_called=true when estimating calls and include both attempts when adding known token totals. A local cooldown produces a blocked record without sending another request. Duration includes validation and is not a provider billing measurement. Logs cannot reconstruct failures that predate this change.
+
+Phase 9 remains pending.
+
+
+### Groq quota handling
+
+The initial request prompt was shortened to reduce repeated input. The backend shares one in-memory cooldown across chat and workflow calls for the configured model. When Groq returns HTTP 429, the backend uses provider retry headers, then a numeric retry interval from the error body, and otherwise falls back to a 30-second local pause. It returns Retry-After in seconds and only an allowlisted quota category when available. Requests already in flight may still complete. Separate processes do not share this timer.
+
+The dashboard preserves failed chat drafts, shows the remaining pause and disables submission until it expires. It never automatically resends a request. Existing workflow fallbacks remain available. A new chat does not reset provider limits. Simulated 429 tests cover both directions of cooldown sharing and expiry. No live Groq request was made for this change.
+
+
+### Regional ranking reports after Phase 8
+
+The regional request produced a model response with within=region but no ranking selecting regions. An explicit grouping is now represented by per=region. This applies to product and category sales reports. A selected parent still uses within. The two scopes cannot be combined on a single ranking. Grouped recommendations and unsupported combinations require clarification.
+
+Category and product reads run independently and group delivered sales by customer region before applying each limit. By sales defaults to delivered units. Explicit revenue and gross profit use INR. The winning product can belong to a different category than the category winner. A separate calculation from MongoDB orders verified all four regions. The full suite passed 110 backend and 4 frontend tests, and the dashboard built successfully.
+
+The original provider failure could not be reproduced. The chat now distinguishes repeated structured response failures, rejected requests and temporary Groq outages without showing private response bodies. A new chat is suggested only for conversation-specific errors.
+
+
+### Phase 8 completed - frontend and monitoring
+
+The dashboard keeps the conversation and outcomes alongside a live workflow monitor. On narrow screens use Monitor on a workflow or the activity icon in the header. Request details retain the interpreted filters, rankings, dates and metrics. Select Monitor on any earlier workflow in this chat to inspect it again. View in conversation returns to the matching answer. Starting a new chat or reloading clears the local conversation view. It does not cancel server jobs or erase the Admin review ledger.
+
+- Agents groups tasks by agent. Expand a task for its instructions, dependencies, execution time, selection method and mapped fields. Progress counts completed reads and empty matches separately from failures and skips. Active and peak concurrency come from task start and finish events, including retries. These measure overlapping task lifetimes, not simultaneous CPU use.
+- Activity shows server events in order with elapsed times. The total workflow duration starts after interpretation and includes any time spent waiting for review. Very fast tasks can finish between screen updates. Their overlap remains visible afterwards.
+- The chat retains findings, recommendations, review cards and expandable research tables. Pending proposals show product, quantity and supplier. Admin actions still use the protected Reviews interface. A pause keeps monitoring active, including rejected, executed and stale outcomes. No new write permission was added.
+- useWorkflow.js shares each snapshot between the chat and monitor. WebSocket events travel through the same Vite /api/ proxy as HTTP. Polling takes over when the stream closes, including during Admin pauses. Reconnect uses the existing workflow ID. Monitoring remains limited to the lifetime of the backend's in-memory workflow record.
+- Verified the production frontend build, four Node monitor tests and 107 backend tests. A read-only browser comparison of PRD001 and PRD008 showed two overlapping research tasks, followed by analysis and response. Checked the activity timeline and mobile drawer. No Admin purchase was approved during browser verification.
+
+Next milestone is Phase 9, testing and evaluation. Earlier progress entries describe their respective implementation stages.
+
+
+### Before Phase 8 — constraint-based planning
+
+This replaces the earlier sales-period routing exception. The initial structured request classifies the population as independent, subset or uncertain. The older dependency flag is advisory. An independent read may still contribute evidence to a later calculation. A subset requires one read to restrict another.
+
+- Capability declarations support intents, requires_filters for literal values, requires_ranking, requires_inputs for mandatory upstream mappings and required_for for evidence objectives. For example, the stock, lead time and incoming supply tools declare replenishment as an objective. An unranked replenishment request also needs demand history. Register required filters under filters and required input names under inputs.
+- The same eligibility and evidence checks apply to direct, model-selected and template reads. A model selection missing a required tool or requested custom filter receives the previous output and specific validation feedback. Each model operation has at most two attempts. Unavailable deterministic prerequisites fail before dispatch.
+- The planner checks known ranking scopes, required task pairs and mandatory inputs against advertised output columns and compatible input filters. It binds unambiguous required mappings in Python. Matching field types alone do not create a dependency. Unresolved links go to the dependency model with mandatory mappings and the existing cycle, type and source checks. Independent tasks can run in parallel.
+- Shared scope and evidence interpretation lives in backend/app/agents/semantics.py. Retail fallback patterns remain for explicit relationships and missed rankings. Business formulas, approvals and the LangGraph execution stages remain unchanged.
+- Verified the November case with the dependency flag true and independent population. The four reads executed concurrently and returned a 14-unit recommendation for OnePlus Nord CE4. No proposal was saved. Tests also cover automatic Sales to Inventory and reverse mappings, a custom team identifier, local correction and invalid maps.
+
+Phase 8 remains pending.
+
+
+### Before Phase 8 — sales-based replenishment routing
+
+A live trace of the November reorder question showed a false dependency flag and a ranking-only tool selected without ranking parameters. For ordinary replenishment based on period sales, the existing workflow reads sales history, stock, supplier lead times and pending deliveries concurrently. Explicit product rankings retain their own dependency path. Tools marked requires_ranking are excluded from dynamic choices when their entity has no ranking.
+
+Verified with November 1–30, 2026. The read-only run recommended 14 units of OnePlus Nord CE4 and flagged a possible stockout before delivery. The check prepared one proposal in memory without saving it. The regression suite passed all 104 tests.
+
+
+### Before Phase 8 — adding a department
+
+Department discovery uses an explicit list of trusted Python agents in `backend/app/agents/catalog.py`. Start with the worked example in `backend/tests/test_department_modules.py`. Its HR and Learning agents exist only during tests.
+
+1. Define a department module with an Agent, a stable department ID, a description and optional guidance. Use globally distinctive capability names. Give each read tool a Query input, a Pydantic output and a sync or async handler. Call the database through trusted tool code. Register the module in DEPARTMENTS and restart the backend to refresh the cached model prompt.
+2. Advertise literal filter names in Capability.filters. Extra filters arrive as a list of name and values records in BusinessRequest. Each tool receives only the filters it declares. Custom values are tuples of strings in query.filters. Keep validation for business-specific formats and valid IDs in the handler. Use distinct names when two filters have different meanings.
+3. For data exchange, declare outputs such as `{"team_ids": "team_id"}` on a source and inputs such as `{"teams": "team_id"}` on the consumer. The source returns rows with a non-empty string team_id. The dispatcher projects and deduplicates those IDs into query.filters["teams"]. Missing, incompatible or truncated inputs cannot silently expand a query. Use flat scalar row fields for dashboard tables.
+4. Optionally supply a RankingContract with allowed metrics, an identity, maximum count and a default metric. The handler applies the contract to its data. Register a pattern for direct selection or refine_selection for special evidence rules. Sales and Inventory share retail_selection.py. A fixed template can use any department-to-tools mapping. Dynamic workflows need no template.
+5. For custom results supply Capability.summarize. It receives a validated output and returns pairs of subject and scalar evidence dictionary. Shared analysis assigns finding IDs and task sources. Both the dashboard and final answer reuse those findings. Custom summary capability names must be unique.
+6. Test discovery, filters, mappings, empty data and the final response. The example exercises LangGraph with simulated model responses. Run the backend tests from backend with `.\.venv\Scripts\python.exe -m unittest discover -s tests`.
+
+The standard extension path covers read workflows. Retail calculations, recommendation actions, permissions and approved purchase orders retain their own business rules. A new action needs its own explicit validation, access policy, approval handling and execution tests. Adding a department grants no new write permissions. No new department or database collection was enabled in production.
+
+
 ### Before Phase 8 — generic rankings
 
 This change supersedes the separate ranking fields in the previous entry. BusinessRequest now uses a rankings list. Each entry specifies an entity, metric, direction, limit and optional parent (within). Existing internal callers must migrate to this list. The dashboard still sends a chat message.

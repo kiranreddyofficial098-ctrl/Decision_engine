@@ -13,6 +13,7 @@ class SharedInput(Contract):
 
 
 class ReportEvidence(Table):
+    extremes: tuple[tuple[Literal["max", "min"], Literal["profit", "revenue", "units"]], ...] = ()
     capability: str
     region: str | None = None
     categories: list[str]

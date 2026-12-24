@@ -73,6 +73,26 @@ class Templates(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.products, ("PRD008",))
         self.assertFalse(second.region or second.categories)
 
+    async def test_sales_period_is_not_a_product_selector(self):
+        for period in ("November", "last quarter"):
+            req = goal(f"Recommend which products to reorder based on {period} sales.",
+                       "sales inventory", "recommendation", start_date="2026-11-01",
+                       metrics=["units_sold", "current_stock", "low_stock"], requires_dependency_planning=True)
+            plan, _ = await self.plan(req)
+            self.assertEqual(plan.template, "replenishment")
+            reads = [task for task in plan.tasks if task.parameters]
+            self.assertEqual({t.capability for t in reads}, {"get_sales_history", "get_stock_levels",
+                                                           "get_supplier_details", "get_incoming_stock"})
+            self.assertFalse(any(t.depends_on or t.parameters.ranking for t in reads))
+            req.objective = "Recommend which products with declining sales to reorder based on November sales"
+            self.assertIsNone(match_route(req, registry.discover(req.departments))[0])
+
+    async def test_dependency_flag_alone_does_not_invalidate_parallel_templates(self):
+        for name in ("monthly_sales", "replenishment", "inventory_summary"):
+            req = examples()[name].model_copy(update={"requires_dependency_planning": True})
+            plan, _ = await self.plan(req)
+            self.assertEqual(plan.template, name)
+
     async def test_tampering(self):
         plan, agents = await self.plan(examples()["excess_inventory"])
         history = next(t for t in plan.tasks if t.capability == "get_sales_history")
@@ -87,7 +107,7 @@ class Templates(unittest.IsolatedAsyncioTestCase):
     def test_reject_partial_or_unsafe_matches(self):
         for change in (dict(intent="write"), dict(clarification_question="Which period?"),
                        dict(metrics=["customer_orders"]), dict(workflow_hint="supplier_lookup"),
-                       dict(requires_dependency_planning=True), dict(objective="Monthly sales plus returns")):
+                       dict(population="subset"), dict(objective="Monthly sales plus returns")):
             req = examples()["monthly_sales"].model_copy(update=change)
             with self.subTest(change=change):
                 self.assertIsNone(match_route(req, registry.discover(req.departments))[0])

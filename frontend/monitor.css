@@ -1,0 +1,67 @@
+main{grid-template-columns:minmax(0,1fr) clamp(360px,32vw,480px)}
+main>section,.side{min-width:0;min-height:0}
+.side{scrollbar-gutter:stable}
+.side.open{z-index:30}
+.monitor{padding:26px clamp(18px,2vw,32px);overflow-wrap:anywhere;gap:14px}
+.monitor>.row{margin-bottom:2px}
+.monitor .jump{padding:0;border:none;text-align:left;display:flex;justify-content:space-between;color:#555b76;line-height:1.5}
+.jump span,.outcome p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.jump svg,.status svg{flex-shrink:0}
+.overview{padding:17px;background:#f6f6ff;border:1px solid #e4e3fb;border-radius:15px}
+.between,.parallel,.status{display:flex;align-items:center;gap:6px}
+.between{justify-content:space-between;font-size:12px;color:#656984;font-variant-numeric:tabular-nums}
+.overview .status{font-weight:650;font-size:14px}
+.status{color:#656984;font-size:11px;white-space:nowrap}
+.status.completed,.status.empty{color:#087965}
+.status.started,.status.retry,.status.mapped,.status.running,.status.planning{color:var(--accent)}
+.status.failed,.phase.failed{color:#ae3028}
+.status.waiting_for_approval,.phase.waiting_for_approval{color:#92570a}
+.phase.waiting_for_approval,.pause{background:#fff6e5}
+.phase.completed{background:#e6f7ef;color:#09745b}
+.phase.failed{background:#fff0ee}
+.segments{display:flex;gap:4px;margin:17px 0 8px}
+.segments div{flex:1;height:6px;background:#dddff0;border-radius:5px}
+.segments .completed,.segments .empty{background:#21a185}
+.segments .failed{background:#df645a}
+.segments .started,.segments .retry,.segments .mapped{background:#6659eb}
+.parallel{color:#474277;margin-top:14px;font-size:12px;font-weight:550}
+.overview p,.trace p{font-size:12px;margin:6px 0 0}
+.pause,.outcome{padding:12px 15px;border-radius:12px;font-size:13px}
+.pause{color:#865409}
+.pause p{color:#765224}
+.outcome{background:#f1faf7;color:#146654}
+.outcome p{color:#334e48;margin-bottom:0}
+.switcher{display:flex;background:#f1f2f8;padding:4px;border-radius:11px}
+.switcher button{flex:1;background:transparent;border:0;color:#5f637a;justify-content:center;padding:8px;font-size:12px}
+.switcher [aria-pressed=true]{background:white;color:#4037bc;box-shadow:0 1px 4px #23224917;border-radius:8px}
+.agent{border-bottom:1px solid var(--line);padding:4px 0 12px}
+.agent strong{color:#252a40;font-size:14px;text-transform:capitalize}
+.trace{padding:0;margin-top:8px}
+.trace summary{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:7px;cursor:pointer;line-height:1.55;text-transform:capitalize;padding:5px 0}
+.trace summary:hover,.data-table summary:hover{color:var(--accent)}
+.trace summary::-webkit-details-marker{display:none}
+.trace .tid{font:11px monospace;border-radius:5px;background:#f1f2f9;padding:4px 6px;color:#494d70}
+.trace[open]{background:#f9f9fe;padding:6px 10px 10px;border-radius:9px}
+.timeline>div{display:grid;grid-template-columns:75px 1fr;gap:8px;font-size:12px;padding:10px 0;line-height:1.5;border-bottom:1px solid var(--line);text-transform:capitalize}
+.timeline time{color:#686d86;font-variant-numeric:tabular-nums;text-transform:none}
+.return{align-self:flex-start;color:var(--accent)}
+.workflow.selected{border-color:#c8c5fc;box-shadow:0 4px 22px #4038b408}
+.inspect{padding:6px 10px;color:#4941c2;font-size:12px}
+.workflow{scroll-margin-top:16px}
+.data-table{padding:10px 0;border-top:1px solid var(--line)}
+.data-table summary{cursor:pointer;font-weight:550;font-size:13px;text-transform:capitalize}
+@media(max-width:800px){
+  .side.open{width:min(100%,410px)}
+  .monitor{padding:0 20px 20px}
+  .monitor>.row,.side.open aside>.row:first-child{position:sticky;top:0;z-index:1;background:white;padding:14px 0;border-bottom:1px solid var(--line)}
+}
+.cooldown{color:#835312;background:#fff5e2;border:1px solid #f5dfae;padding:9px 13px;border-radius:12px;font-size:13px}
+.request-info summary{cursor:pointer}
+.request-info dl{display:flex;gap:4px 20px;flex-wrap:wrap}
+.request-info dd{margin:0 0 6px}
+.insights article b{font-size:14px;letter-spacing:0}
+.monitor .trace summary::after{content:"+";color:#747996}
+.monitor .trace[open] summary::after{content:"-"}
+.monitor .trace summary{grid-template-columns:auto 1fr auto auto}
+@media(max-width:420px){header b{font-size:17px}header>svg{width:23px}header button{padding:6px;font-size:11px}header .mobile{margin-left:auto}.workflow{padding:12px}.workflow>.row{gap:5px}.inspect{padding:5px}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}

@@ -1,14 +1,11 @@
 """Optional integration check. Starts an empty throwaway local server."""
 import os
-import socket
-import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
 from bson import Decimal128
-from pymongo import MongoClient
+from scripts.isolated_mongo import isolated_mongo
 
 from app.agents import execution
 from app.schemas.purchase_order import PurchaseOrder
@@ -17,17 +14,7 @@ from app.schemas.purchase_order import PurchaseOrder
 @unittest.skipUnless(os.getenv("NEXORA_TEST_MONGOD"), "Set NEXORA_TEST_MONGOD to a local mongod executable")
 class MongoApprovalTests(unittest.TestCase):
     def test_atomic_review(self):
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        process = subprocess.Popen([os.environ["NEXORA_TEST_MONGOD"], "--dbpath", directory,
-            "--bind_ip", "127.0.0.1", "--port", str(port), "--logpath", os.path.join(directory, "test.log")],
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        self.addCleanup(process.wait, timeout=15)
-        self.addCleanup(process.terminate)
-        client = self.enterContext(MongoClient("127.0.0.1", port, serverSelectionTimeoutMS=15000))
-        self.assertEqual(client.admin.command("serverStatus")["pid"], process.pid)
+        client = self.enterContext(isolated_mongo())
         db = client.approval_test
         self.enterContext(patch.object(execution, "get_database", return_value=db))
         product = dict(_id="P1", supplier_id="S1", name="Phone", cost_price=Decimal128("120.25"))

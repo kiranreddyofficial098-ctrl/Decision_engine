@@ -2,9 +2,11 @@
 import asyncio
 import re
 
+from app.agents.exchange import STANDARD
 from app.agents.dependencies import connect, validate_links
 from app.agents.workflows import match_route
 from app.agents.selection import choose
+from app.agents.semantics import eligible, required_evidence, needs_supply
 from app.services.llm_service import InvalidChoice
 from app.schemas.execution_plan import ExecutionPlan, Task
 from app.schemas.research import END, START, Query
@@ -20,19 +22,27 @@ async def propose(request, agents, emit=None):
     tasks = []
     caps = {}
     for agent, selected in zip(departments, choices, strict=True):
+        if not required_evidence(agent, request) <= {cap.name for cap, _ in selected}:
+            raise InvalidChoice("Missing required evidence")
         for cap, mode in selected:
+            if not eligible(cap, request):
+                raise InvalidChoice(f"Ineligible capability {cap.name}")
             caps[f"T{len(tasks)+1}"] = cap
             rank = request.ranking_for(cap.ranking.entity) if cap.ranking else None
-            params = Query(ranking=rank,
-                           products=request.products, categories=request.categories,
+            static = {key: getattr(request, key) for key in cap.filters if key in STANDARD and hasattr(request, key)}
+            if cap.name == "get_sales_history" and needs_supply(request) and request.ranking_for("product"):
+                # The selector can be regional. Inventory demand is company-wide.
+                static.pop("region", None)
+            filters = {f.name: tuple(f.values) for f in request.filters if f.name in cap.filters}
+            params = Query(ranking=rank, **static, filters=filters,
                            start_date=request.start_date or START, end_date=request.end_date or END,
-                           monthly=bool(route and route.monthly) or request.monthly or bool(re.search(r"growth|declin|trend", request.objective, re.I)),
-                           supplier=request.supplier,
-                           region=request.region if agent.department == "sales" else None,
-                           customer=request.customer if agent.department == "sales" else None)
+                           monthly=bool(route and route.monthly) or request.monthly or bool(
+                               re.search(r"growth|declin|trend", request.objective, re.I)))
             tasks.append(Task(task_id=f"T{len(tasks)+1}", agent=agent.name, capability=cap.name,
                               instruction=cap.description, parameters=params, selection=mode, depends_on=[]))
 
+    if {f.name for f in request.filters} != {key for task in tasks for key in task.parameters.filters}:
+        raise InvalidChoice("Selected tools cannot apply all requested filters")
     assigned = [t.parameters.ranking for t in tasks if t.parameters.ranking]
     if len(assigned) != len(request.rankings) or set(assigned) != set(request.rankings):
         raise InvalidChoice("Each requested ranking needs exactly one matching task")

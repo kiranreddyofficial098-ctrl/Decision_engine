@@ -1,0 +1,1238 @@
+{
+  "timestamp": "2026-12-24T06:45:36.646180+00:00",
+  "mode": "offline",
+  "fixtures": {
+    "declining": {
+      "objective": "Identify products whose sales declined over the last three months.",
+      "departments": [
+        "sales"
+      ],
+      "intent": "analysis",
+      "metrics": [
+        "sales_growth"
+      ],
+      "products": [],
+      "categories": [],
+      "clarification_question": null,
+      "start_date": "2026-09-01",
+      "end_date": "2026-11-30",
+      "monthly": true
+    },
+    "low_stock": {
+      "objective": "Show low stock products.",
+      "departments": [
+        "inventory"
+      ],
+      "intent": "report",
+      "metrics": [
+        "low_stock"
+      ],
+      "products": [],
+      "categories": [],
+      "clarification_question": null,
+      "start_date": null,
+      "end_date": null
+    },
+    "rising_low": {
+      "objective": "Find products with rising sales and low stock over the last 90 days.",
+      "departments": [
+        "sales",
+        "inventory"
+      ],
+      "intent": "analysis",
+      "metrics": [
+        "sales_growth",
+        "low_stock"
+      ],
+      "products": [],
+      "categories": [],
+      "clarification_question": null,
+      "start_date": "2026-09-02",
+      "end_date": "2026-11-30",
+      "monthly": true,
+      "population": "independent"
+    },
+    "top_stock": {
+      "objective": "Show current stock of the top five selling products.",
+      "departments": [
+        "sales",
+        "inventory"
+      ],
+      "intent": "report",
+      "metrics": [
+        "current_stock",
+        "units_sold"
+      ],
+      "products": [],
+      "categories": [],
+      "clarification_question": null,
+      "start_date": null,
+      "end_date": null,
+      "population": "subset",
+      "rankings": [
+        {
+          "entity": "product",
+          "direction": "descending",
+          "metric": "units_sold",
+          "limit": 5
+        }
+      ]
+    },
+    "low_sales": {
+      "objective": "Show sales of products below their reorder levels.",
+      "departments": [
+        "sales",
+        "inventory"
+      ],
+      "intent": "report",
+      "metrics": [
+        "units_sold",
+        "low_stock"
+      ],
+      "products": [],
+      "categories": [],
+      "clarification_question": null,
+      "start_date": null,
+      "end_date": null,
+      "population": "subset"
+    },
+    "reorder": {
+      "objective": "Recommend which products to reorder based on November sales.",
+      "departments": [
+        "sales",
+        "inventory"
+      ],
+      "intent": "recommendation",
+      "metrics": [
+        "units_sold",
+        "current_stock",
+        "reorder_quantity"
+      ],
+      "products": [],
+      "categories": [],
+      "clarification_question": null,
+      "start_date": "2026-11-01",
+      "end_date": "2026-11-30",
+      "requires_dependency_planning": true,
+      "population": "independent"
+    }
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "name": "declining",
+      "route": "sales_performance",
+      "ms": 897.34,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD043": [
+          16,
+          9
+        ],
+        "PRD028": [
+          16,
+          13
+        ],
+        "PRD044": [
+          10,
+          9
+        ],
+        "PRD018": [
+          13,
+          4
+        ],
+        "PRD026": [
+          12,
+          10
+        ],
+        "PRD017": [
+          9,
+          5
+        ],
+        "PRD011": [
+          16,
+          6
+        ],
+        "PRD021": [
+          13,
+          8
+        ],
+        "PRD039": [
+          16,
+          8
+        ],
+        "PRD009": [
+          8,
+          4
+        ],
+        "PRD006": [
+          10,
+          8
+        ],
+        "PRD010": [
+          10,
+          9
+        ],
+        "PRD025": [
+          13,
+          12
+        ],
+        "PRD030": [
+          12,
+          6
+        ],
+        "PRD019": [
+          14,
+          5
+        ],
+        "PRD040": [
+          8,
+          7
+        ],
+        "PRD036": [
+          13,
+          8
+        ],
+        "PRD029": [
+          7,
+          4
+        ],
+        "PRD022": [
+          9,
+          5
+        ],
+        "PRD012": [
+          7,
+          6
+        ],
+        "PRD037": [
+          6,
+          5
+        ],
+        "PRD050": [
+          15,
+          9
+        ],
+        "PRD041": [
+          9,
+          8
+        ],
+        "PRD001": [
+          5,
+          3
+        ]
+      },
+      "actual_values": {
+        "PRD019": [
+          14,
+          5
+        ],
+        "PRD017": [
+          9,
+          5
+        ],
+        "PRD018": [
+          13,
+          4
+        ],
+        "PRD011": [
+          16,
+          6
+        ],
+        "PRD006": [
+          10,
+          8
+        ],
+        "PRD012": [
+          7,
+          6
+        ],
+        "PRD021": [
+          13,
+          8
+        ],
+        "PRD001": [
+          5,
+          3
+        ],
+        "PRD010": [
+          10,
+          9
+        ],
+        "PRD030": [
+          12,
+          6
+        ],
+        "PRD009": [
+          8,
+          4
+        ],
+        "PRD029": [
+          7,
+          4
+        ],
+        "PRD022": [
+          9,
+          5
+        ],
+        "PRD044": [
+          10,
+          9
+        ],
+        "PRD025": [
+          13,
+          12
+        ],
+        "PRD026": [
+          12,
+          10
+        ],
+        "PRD039": [
+          16,
+          8
+        ],
+        "PRD036": [
+          13,
+          8
+        ],
+        "PRD028": [
+          16,
+          13
+        ],
+        "PRD043": [
+          16,
+          9
+        ],
+        "PRD050": [
+          15,
+          9
+        ],
+        "PRD040": [
+          8,
+          7
+        ],
+        "PRD037": [
+          6,
+          5
+        ],
+        "PRD041": [
+          9,
+          8
+        ]
+      },
+      "tasks": 3,
+      "edges": 2,
+      "mapped": 0,
+      "peak": 1,
+      "expected": 24,
+      "returned": 24,
+      "correct": 24,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 1,
+      "name": "low_stock",
+      "route": "low_stock",
+      "ms": 13.2,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": 4,
+        "PRD002": 2
+      },
+      "actual_values": {
+        "PRD002": 2,
+        "PRD004": 4
+      },
+      "tasks": 3,
+      "edges": 2,
+      "mapped": 0,
+      "peak": 1,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 1,
+      "name": "rising_low",
+      "route": "dynamic",
+      "ms": 30.76,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": [
+          6,
+          7
+        ],
+        "PRD002": [
+          22,
+          27
+        ]
+      },
+      "actual_values": {
+        "PRD002": [
+          22,
+          27
+        ],
+        "PRD004": [
+          6,
+          7
+        ]
+      },
+      "tasks": 4,
+      "edges": 3,
+      "mapped": 0,
+      "peak": 2,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 1,
+      "name": "top_stock",
+      "route": "dynamic",
+      "ms": 45.03,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD002": 2,
+        "PRD021": 11,
+        "PRD028": 15,
+        "PRD039": 11,
+        "PRD022": 27
+      },
+      "actual_values": {
+        "PRD002": 2,
+        "PRD021": 11,
+        "PRD039": 11,
+        "PRD028": 15,
+        "PRD022": 27
+      },
+      "tasks": 4,
+      "edges": 4,
+      "mapped": 1,
+      "peak": 1,
+      "expected": 5,
+      "returned": 5,
+      "correct": 5,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 1,
+      "name": "low_sales",
+      "route": "dynamic",
+      "ms": 34.13,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": 91,
+        "PRD002": 192
+      },
+      "actual_values": {
+        "PRD002": 192,
+        "PRD004": 91
+      },
+      "tasks": 4,
+      "edges": 4,
+      "mapped": 1,
+      "peak": 1,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 1,
+      "name": "reorder",
+      "route": "replenishment",
+      "ms": 74.04,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 1,
+      "expected_values": {
+        "PRD002": 14
+      },
+      "actual_values": {
+        "PRD002": 14
+      },
+      "tasks": 7,
+      "edges": 6,
+      "mapped": 0,
+      "peak": 4,
+      "expected": 1,
+      "returned": 1,
+      "correct": 1,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 2,
+      "name": "declining",
+      "route": "sales_performance",
+      "ms": 55.69,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD043": [
+          16,
+          9
+        ],
+        "PRD028": [
+          16,
+          13
+        ],
+        "PRD044": [
+          10,
+          9
+        ],
+        "PRD018": [
+          13,
+          4
+        ],
+        "PRD026": [
+          12,
+          10
+        ],
+        "PRD017": [
+          9,
+          5
+        ],
+        "PRD011": [
+          16,
+          6
+        ],
+        "PRD021": [
+          13,
+          8
+        ],
+        "PRD039": [
+          16,
+          8
+        ],
+        "PRD009": [
+          8,
+          4
+        ],
+        "PRD006": [
+          10,
+          8
+        ],
+        "PRD010": [
+          10,
+          9
+        ],
+        "PRD025": [
+          13,
+          12
+        ],
+        "PRD030": [
+          12,
+          6
+        ],
+        "PRD019": [
+          14,
+          5
+        ],
+        "PRD040": [
+          8,
+          7
+        ],
+        "PRD036": [
+          13,
+          8
+        ],
+        "PRD029": [
+          7,
+          4
+        ],
+        "PRD022": [
+          9,
+          5
+        ],
+        "PRD012": [
+          7,
+          6
+        ],
+        "PRD037": [
+          6,
+          5
+        ],
+        "PRD050": [
+          15,
+          9
+        ],
+        "PRD041": [
+          9,
+          8
+        ],
+        "PRD001": [
+          5,
+          3
+        ]
+      },
+      "actual_values": {
+        "PRD019": [
+          14,
+          5
+        ],
+        "PRD017": [
+          9,
+          5
+        ],
+        "PRD018": [
+          13,
+          4
+        ],
+        "PRD011": [
+          16,
+          6
+        ],
+        "PRD006": [
+          10,
+          8
+        ],
+        "PRD012": [
+          7,
+          6
+        ],
+        "PRD021": [
+          13,
+          8
+        ],
+        "PRD001": [
+          5,
+          3
+        ],
+        "PRD010": [
+          10,
+          9
+        ],
+        "PRD030": [
+          12,
+          6
+        ],
+        "PRD009": [
+          8,
+          4
+        ],
+        "PRD029": [
+          7,
+          4
+        ],
+        "PRD022": [
+          9,
+          5
+        ],
+        "PRD044": [
+          10,
+          9
+        ],
+        "PRD025": [
+          13,
+          12
+        ],
+        "PRD026": [
+          12,
+          10
+        ],
+        "PRD039": [
+          16,
+          8
+        ],
+        "PRD036": [
+          13,
+          8
+        ],
+        "PRD028": [
+          16,
+          13
+        ],
+        "PRD043": [
+          16,
+          9
+        ],
+        "PRD050": [
+          15,
+          9
+        ],
+        "PRD040": [
+          8,
+          7
+        ],
+        "PRD037": [
+          6,
+          5
+        ],
+        "PRD041": [
+          9,
+          8
+        ]
+      },
+      "tasks": 3,
+      "edges": 2,
+      "mapped": 0,
+      "peak": 1,
+      "expected": 24,
+      "returned": 24,
+      "correct": 24,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 2,
+      "name": "low_stock",
+      "route": "low_stock",
+      "ms": 12.42,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": 4,
+        "PRD002": 2
+      },
+      "actual_values": {
+        "PRD002": 2,
+        "PRD004": 4
+      },
+      "tasks": 3,
+      "edges": 2,
+      "mapped": 0,
+      "peak": 1,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 2,
+      "name": "rising_low",
+      "route": "dynamic",
+      "ms": 46.14,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": [
+          6,
+          7
+        ],
+        "PRD002": [
+          22,
+          27
+        ]
+      },
+      "actual_values": {
+        "PRD002": [
+          22,
+          27
+        ],
+        "PRD004": [
+          6,
+          7
+        ]
+      },
+      "tasks": 4,
+      "edges": 3,
+      "mapped": 0,
+      "peak": 2,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 2,
+      "name": "top_stock",
+      "route": "dynamic",
+      "ms": 36.09,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD002": 2,
+        "PRD021": 11,
+        "PRD028": 15,
+        "PRD039": 11,
+        "PRD022": 27
+      },
+      "actual_values": {
+        "PRD002": 2,
+        "PRD021": 11,
+        "PRD039": 11,
+        "PRD028": 15,
+        "PRD022": 27
+      },
+      "tasks": 4,
+      "edges": 4,
+      "mapped": 1,
+      "peak": 1,
+      "expected": 5,
+      "returned": 5,
+      "correct": 5,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 2,
+      "name": "low_sales",
+      "route": "dynamic",
+      "ms": 25.77,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": 91,
+        "PRD002": 192
+      },
+      "actual_values": {
+        "PRD002": 192,
+        "PRD004": 91
+      },
+      "tasks": 4,
+      "edges": 4,
+      "mapped": 1,
+      "peak": 1,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 2,
+      "name": "reorder",
+      "route": "replenishment",
+      "ms": 37.04,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 1,
+      "expected_values": {
+        "PRD002": 14
+      },
+      "actual_values": {
+        "PRD002": 14
+      },
+      "tasks": 7,
+      "edges": 6,
+      "mapped": 0,
+      "peak": 4,
+      "expected": 1,
+      "returned": 1,
+      "correct": 1,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 3,
+      "name": "declining",
+      "route": "sales_performance",
+      "ms": 29.84,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD043": [
+          16,
+          9
+        ],
+        "PRD028": [
+          16,
+          13
+        ],
+        "PRD044": [
+          10,
+          9
+        ],
+        "PRD018": [
+          13,
+          4
+        ],
+        "PRD026": [
+          12,
+          10
+        ],
+        "PRD017": [
+          9,
+          5
+        ],
+        "PRD011": [
+          16,
+          6
+        ],
+        "PRD021": [
+          13,
+          8
+        ],
+        "PRD039": [
+          16,
+          8
+        ],
+        "PRD009": [
+          8,
+          4
+        ],
+        "PRD006": [
+          10,
+          8
+        ],
+        "PRD010": [
+          10,
+          9
+        ],
+        "PRD025": [
+          13,
+          12
+        ],
+        "PRD030": [
+          12,
+          6
+        ],
+        "PRD019": [
+          14,
+          5
+        ],
+        "PRD040": [
+          8,
+          7
+        ],
+        "PRD036": [
+          13,
+          8
+        ],
+        "PRD029": [
+          7,
+          4
+        ],
+        "PRD022": [
+          9,
+          5
+        ],
+        "PRD012": [
+          7,
+          6
+        ],
+        "PRD037": [
+          6,
+          5
+        ],
+        "PRD050": [
+          15,
+          9
+        ],
+        "PRD041": [
+          9,
+          8
+        ],
+        "PRD001": [
+          5,
+          3
+        ]
+      },
+      "actual_values": {
+        "PRD019": [
+          14,
+          5
+        ],
+        "PRD017": [
+          9,
+          5
+        ],
+        "PRD018": [
+          13,
+          4
+        ],
+        "PRD011": [
+          16,
+          6
+        ],
+        "PRD006": [
+          10,
+          8
+        ],
+        "PRD012": [
+          7,
+          6
+        ],
+        "PRD021": [
+          13,
+          8
+        ],
+        "PRD001": [
+          5,
+          3
+        ],
+        "PRD010": [
+          10,
+          9
+        ],
+        "PRD030": [
+          12,
+          6
+        ],
+        "PRD009": [
+          8,
+          4
+        ],
+        "PRD029": [
+          7,
+          4
+        ],
+        "PRD022": [
+          9,
+          5
+        ],
+        "PRD044": [
+          10,
+          9
+        ],
+        "PRD025": [
+          13,
+          12
+        ],
+        "PRD026": [
+          12,
+          10
+        ],
+        "PRD039": [
+          16,
+          8
+        ],
+        "PRD036": [
+          13,
+          8
+        ],
+        "PRD028": [
+          16,
+          13
+        ],
+        "PRD043": [
+          16,
+          9
+        ],
+        "PRD050": [
+          15,
+          9
+        ],
+        "PRD040": [
+          8,
+          7
+        ],
+        "PRD037": [
+          6,
+          5
+        ],
+        "PRD041": [
+          9,
+          8
+        ]
+      },
+      "tasks": 3,
+      "edges": 2,
+      "mapped": 0,
+      "peak": 1,
+      "expected": 24,
+      "returned": 24,
+      "correct": 24,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 3,
+      "name": "low_stock",
+      "route": "low_stock",
+      "ms": 11.99,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": 4,
+        "PRD002": 2
+      },
+      "actual_values": {
+        "PRD002": 2,
+        "PRD004": 4
+      },
+      "tasks": 3,
+      "edges": 2,
+      "mapped": 0,
+      "peak": 1,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 3,
+      "name": "rising_low",
+      "route": "dynamic",
+      "ms": 29.66,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": [
+          6,
+          7
+        ],
+        "PRD002": [
+          22,
+          27
+        ]
+      },
+      "actual_values": {
+        "PRD002": [
+          22,
+          27
+        ],
+        "PRD004": [
+          6,
+          7
+        ]
+      },
+      "tasks": 4,
+      "edges": 3,
+      "mapped": 0,
+      "peak": 2,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 3,
+      "name": "top_stock",
+      "route": "dynamic",
+      "ms": 32.9,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD002": 2,
+        "PRD021": 11,
+        "PRD028": 15,
+        "PRD039": 11,
+        "PRD022": 27
+      },
+      "actual_values": {
+        "PRD002": 2,
+        "PRD021": 11,
+        "PRD039": 11,
+        "PRD028": 15,
+        "PRD022": 27
+      },
+      "tasks": 4,
+      "edges": 4,
+      "mapped": 1,
+      "peak": 1,
+      "expected": 5,
+      "returned": 5,
+      "correct": 5,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 3,
+      "name": "low_sales",
+      "route": "dynamic",
+      "ms": 24.01,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 0,
+      "expected_values": {
+        "PRD004": 91,
+        "PRD002": 192
+      },
+      "actual_values": {
+        "PRD002": 192,
+        "PRD004": 91
+      },
+      "tasks": 4,
+      "edges": 4,
+      "mapped": 1,
+      "peak": 1,
+      "expected": 2,
+      "returned": 2,
+      "correct": 2,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    },
+    {
+      "repetition": 3,
+      "name": "reorder",
+      "route": "replenishment",
+      "ms": 36.0,
+      "simulated_calls": 1,
+      "retries": 0,
+      "approvals": 1,
+      "expected_values": {
+        "PRD002": 14
+      },
+      "actual_values": {
+        "PRD002": 14
+      },
+      "tasks": 7,
+      "edges": 6,
+      "mapped": 0,
+      "peak": 4,
+      "expected": 1,
+      "returned": 1,
+      "correct": 1,
+      "missing": [],
+      "extra": [],
+      "wrong_values": [],
+      "exact": true
+    }
+  ]
+}

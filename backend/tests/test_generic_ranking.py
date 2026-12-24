@@ -31,6 +31,120 @@ def nested():
 
 
 class RankingContracts(unittest.IsolatedAsyncioTestCase):
+    def test_default_for_selling_and_explicit_override(self):
+        text = "Highest selling product in the lowest selling category"
+        req = request(spec("product", "revenue", within="category"), spec("category", direction="ascending"),
+                      text=text)
+        self.assertEqual(normalize_period(req, text).ranking_for("product").metric, "units_sold")
+        explicit = "Highest selling product by revenue in the lowest selling category"
+        self.assertEqual(normalize_period(req, explicit).ranking_for("product").metric, "revenue")
+
+    def test_each_region_is_not_a_ranked_parent(self):
+        text = "Highest performing category and product in each region by sales"
+        req = request(*(spec(entity, "revenue", within="region") for entity in ("category", "product")), text=text)
+        normalized = normalize_period(req, text)
+        self.assertEqual([(r.per, r.within, r.metric) for r in normalized.rankings],
+                         [("region", None, "units_sold")] * 2)
+        with self.assertRaises(ValueError):
+            request(dict(spec("product"), per="unknown"))
+
+    @unittest.skipUnless(os.getenv("NEXORA_SNAPSHOT_TESTS") == "1", "Requires local snapshot")
+    async def test_per_region_against_delivered_orders(self):
+        from app.database.connection import get_database
+        from app.orchestration.graph import initialize_workflow
+        from app.orchestration.orchestrator import orchestrate
+        from uuid import uuid4
+
+        text = "Highest performing category and product in each region by sales"
+        req = request(*(dict(spec(entity), per="region") for entity in ("category", "product")), text=text)
+        state = initialize_workflow(uuid4(), text, normalize_period(req, text))
+        with patch("app.agents.selection.structured_model", side_effect=AssertionError):
+            result = await orchestrate(state, lambda *a, **kw: None)
+        self.assertEqual(result["status"], "completed", result["errors"])
+        db = get_database()
+        regions = {c["_id"]: c["region"] for c in db.customers.find()}
+        products = {p["_id"]: p for p in db.products.find()}
+        totals = {region: {"category": Counter(), "product": Counter()} for region in set(regions.values())}
+        for order in db.orders.find({"status": "Delivered"}):
+            group = totals[regions[order["customer_id"]]]
+            for item in order["items"]:
+                pid = item["product_id"]
+                group["product"][pid] += item["quantity"]
+                group["category"][products[pid]["category"]] += item["quantity"]
+        tables = {v["ranking"]["entity"]: v["rows"] for v in result["task_results"].values() if v.get("ranking")}
+        for region, groups in totals.items():
+            self.assertIn(region, result["final_response"])
+            for entity, counts in groups.items():
+                winner = min(counts, key=lambda key: (-counts[key], key))
+                row, = [r for r in tables[entity] if r["region"] == region]
+                self.assertEqual(row["product_id" if entity == "product" else entity], winner)
+                self.assertEqual(row["units"], counts[winner])
+
+    async def test_selected_groups_and_combined(self):
+        for phrase, expected in [("under each of those categories", "category"),
+                                 ("across those categories combined", None)]:
+            text = "Top three highest selling categories across all the regions including the top product " + phrase
+            req = normalize_period(request(spec("category"), spec("product", within="category"), text=text), text)
+            self.assertIsNone(req.clarification_question)
+            self.assertEqual(req.ranking_for("product").per, expected)
+            self.assertEqual(req.ranking_for("category").limit, 3)
+            with patch("app.agents.selection.structured_model", side_effect=AssertionError):
+                plan = await propose(req, registry.discover(["sales"]))
+            self.assertEqual(len(plan.tasks), 2)
+            parent, child = sorted(plan.tasks, key=lambda t: len(t.depends_on))
+            self.assertEqual(child.depends_on, [parent.task_id])
+            self.assertEqual(child.input_mapping["categories"].source_field, "category_names")
+
+    def test_reverse_order_and_static_partition(self):
+        text = "Top two products by profit in each of the top three categories"
+        req = normalize_period(request(spec("product", "profit"), spec("category"), text=text), text)
+        child = req.ranking_for("product")
+        self.assertEqual((child.within, child.per, child.limit, child.metric), ("category", "category", 2, "profit"))
+        text = "Top two products in each category"
+        req = normalize_period(request(spec("product"), text=text), text)
+        self.assertEqual((req.rankings[0].within, req.rankings[0].per), (None, "category"))
+
+    def test_bottom_scope_and_ties(self):
+        from app.tools.sales_tools import grouped_sales
+        from app.schemas.ranking import Ranking
+        catalogue = {key: dict(name=key, category=cat) for key,cat in [("B","x"),("A","x"),("C","y")]}
+        rank = Ranking(**spec("product", "revenue", "ascending", 2, "category"), per="category")
+        rows = grouped_sales([], catalogue, {}, rank)
+        self.assertEqual([(r["category"], r["product_id"]) for r in rows], [("x","A"),("x","B"),("y","C")])
+        with self.assertRaises(ValueError):
+            request(spec("category"), dict(spec("product", within="category"), per="region"))
+
+    @unittest.skipUnless(os.getenv("NEXORA_SNAPSHOT_TESTS") == "1", "Requires local snapshot")
+    async def test_grouped_workflow(self):
+        from app.database.connection import get_database
+        from app.orchestration.graph import initialize_workflow
+        from app.orchestration.orchestrator import orchestrate
+        from uuid import uuid4
+        db = get_database()
+        categories = {p["_id"]: p["category"] for p in db.products.find()}
+        regions = {c["_id"]: c["region"] for c in db.customers.find()}
+        orders = list(db.orders.find({"status": "Delivered"}))
+        for parent, plural in [("category", "categories"), ("region", "regions")]:
+            text = f"Top three highest selling {plural} including the top two products under each of those {plural}"
+            req = normalize_period(request(spec(parent), spec("product", within=parent), text=text), text)
+            with patch("app.agents.selection.structured_model", side_effect=AssertionError):
+                result = await orchestrate(initialize_workflow(uuid4(), text, req), lambda *a, **kw: None)
+            self.assertEqual(result["status"], "completed", result["errors"])
+            counts = {}
+            for order in orders:
+                for item in order["items"]:
+                    pid = item["product_id"]
+                    key = categories[pid] if parent == "category" else regions[order["customer_id"]]
+                    counts.setdefault(key, Counter())[pid] += item["quantity"]
+            selected = sorted(counts, key=lambda k: (-sum(counts[k].values()), k))[:3]
+            expected = {(k,p,counts[k][p]) for k in selected
+                        for p in sorted(counts[k], key=lambda p: (-counts[k][p], p))[:2]}
+            rows, = [v["rows"] for v in result["task_results"].values()
+                     if v.get("ranking") and v["ranking"]["entity"] == "product"]
+            self.assertEqual({(r[parent], r["product_id"], r["units"]) for r in rows}, expected)
+            for row in rows:
+                self.assertIn(row["product"], result["final_response"])
+
     def test_invalid(self):
         for ranks in [[spec("unknown")], [spec("product", "salary")], [spec("region", limit=0)],
                       [spec("product", direction="down")], [spec("category", limit=7)],

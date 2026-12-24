@@ -46,7 +46,7 @@ def validate(plan: ExecutionPlan, registry, recommendation: bool):
         route = next((r for r in REGISTRY if r.name == plan.template), None)
         if not route or plan.methods != route.methods:
             raise ValueError("Unknown or inconsistent workflow template")
-        registered = {(dept, name) for dept, names in (("sales", route.sales), ("inventory", route.inventory))
+        registered = {(dept, name) for dept, names in route.tools.items()
                       for name in names}
         actual = {(t.agent, t.capability) for t in reads}
         expected_tools = {(a.name, name) for a in registry.discover(list(registry.departments))

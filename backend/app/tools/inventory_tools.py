@@ -21,6 +21,11 @@ def stock(q, level="all"):
 def suppliers(q):
     items = products(q)
     by_id = {s["_id"]: s for s in get_database().suppliers.find()}
+    if q.ranking:
+        from app.agents.inventory_agent import LEAD_RANK
+        ids = {p["supplier_id"] for p in items.values()}
+        rows = [dict(supplier=by_id[sid]["name"], lead_days=by_id[sid]["lead_time_days"]) for sid in ids]
+        return table(LEAD_RANK.sort(rows, q.ranking), "Supplier lead times", q.ranking)
     rows = []
     for p in items.values():
         s = by_id[p["supplier_id"]]
@@ -35,13 +40,14 @@ def purchases(q, incoming=False):
         match["status"] = {"$in": ["Ordered", "In Transit"]}
     else:
         match["order_date"] = q.period
+    names = {s["_id"]: s["name"] for s in get_database().suppliers.find()}
     rows = []
     for po in get_database().purchase_orders.find(match).sort("order_date", -1).limit(601):
         for line in po["items"]:
             pid = line["product_id"]
             if pid in items:
                 received = po.get("received_date")
-                rows.append(dict(product_id=pid, product=items[pid]["name"], order_id=po["_id"], supplier=po["supplier_id"],
+                rows.append(dict(product_id=pid, product=items[pid]["name"], order_id=po["_id"], supplier=names.get(po["supplier_id"], po["supplier_id"]),
                                  date=po["order_date"].date().isoformat(), units=line["quantity"],
                                  cost=line["unit_cost"].to_decimal()*line["quantity"], status=po["status"],
                                  expected=po["expected_date"].date().isoformat(),

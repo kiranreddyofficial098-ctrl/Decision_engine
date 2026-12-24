@@ -134,6 +134,23 @@ class Insights(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["projected_units"], 9)
         self.assertEqual(data["gross_margin_pct"], 25)
 
+    async def test_rising_sales_intersect_low_stock_by_id(self):
+        sales, stock = (self.payload.upstream[key]["rows"] for key in ("T1", "T2"))
+        base, level = sales.pop(), stock.pop()
+        for pid, before, after, units in [("A", 4, 8, 15), ("B", 8, 4, 10), ("C", 2, 2, 0),
+                                          ("D", 4, 8, 16), ("E", 0, 4, 0)]:
+            for month, count in (("2026-09", before), ("2026-11", after)):
+                sales.append(dict(base, product_id=pid, units=count, month=month))
+            stock.append(dict(level, product_id=pid, stock=units))
+        req = request(intent="analysis", objective="Find products with rising sales and low stock",
+                      start_date="2026-09-02")
+        result = await analyze(req, self.payload, None)
+        self.assertEqual([(f.product_id, f.kind) for f in result.findings], [("A", "sales"), ("A", "inventory")])
+        stock[0]["stock"] = 16
+        result = await analyze(req, self.payload, None)
+        self.assertFalse(result.findings)
+        self.assertIn("No confirmed products", result.limitations[0])
+
     async def test_decline_and_excess_intersection(self):
         sales = self.payload.upstream["T1"]["rows"]
         sales[0].update(month="2026-09")

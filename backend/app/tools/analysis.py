@@ -5,6 +5,7 @@ from decimal import Decimal
 from math import ceil
 import re
 
+from app.agents.semantics import trend_filter, supply_screen, aggregate_extremes
 from app.agents.ranking import RANK, stock_check
 from app.schemas.insights import Analysis, Finding, ReportEvidence
 from app.schemas.research import START, END, Table
@@ -33,6 +34,17 @@ def calculate(request, payload, methods):
     end = date.fromisoformat(request.end_date) if request.end_date else END
     days = (end - start).days + 1
     findings, limits = [], []
+    screen = supply_screen(request)
+    values = defaultdict(dict)
+    if request.conditions:
+        from app.agents.registry import registry
+        owners = {c.name: c.measures for a in registry.discover(request.departments)
+                  for c in a.capabilities if c.measures}
+
+    def observe(pid, tool, raw):
+        for name, measure in owners.get(tool, {}).items():
+            if name in request.condition_metrics:
+                values[pid][name] = raw.get(measure.key)
     sales, stocks, leads = {}, {}, {}
     orders = defaultdict(list)
     incoming_task = None
@@ -64,8 +76,10 @@ def calculate(request, payload, methods):
             ids = {r.product_id for r in source.rows if r.product_id} if not source.truncated else set()
             selected.update(ids)
             table = table.model_copy(update={"rows": tuple(r for r in table.rows if r.product_id in ids)})
-        if request.intent == "report":
+        if request.intent == "report" or (table.ranking and any(r.per for r in request.rankings)):
             report = ReportEvidence(**table.model_dump(), capability=tool,
+                                    extremes=aggregate_extremes(request.objective) if not table.ranking and tool in
+                                    ("get_category_sales", "get_regional_sales") else (),
                                     region=request.region if request.region and tool in {
                                         "get_top_selling_products", "get_sales_history", "get_revenue",
                                         "get_category_sales", "get_regional_sales", "get_customer_orders"
@@ -91,6 +105,8 @@ def calculate(request, payload, methods):
         groups = defaultdict(list)
         for row in table.rows:
             pid = row.product_id
+            if request.conditions and pid and row.stock is None and row.revenue is None:
+                observe(pid, tool, row.model_dump())
             if row.stock is not None and pid:
                 stocks[pid] = (row, tid)
             if row.lead_days is not None and pid:
@@ -114,7 +130,8 @@ def calculate(request, payload, methods):
             severity = "normal"
             if "margin" in methods:
                 if revenue and all(r.profit is not None for r in rows):
-                    margin = round(sum(r.profit for r in rows) * 100 / revenue, 2)
+                    exact_margin = sum(r.profit for r in rows) * 100 / revenue
+                    margin = round(exact_margin, 2)
                     evidence["gross_margin_pct"] = float(margin)
                     if margin < 0:
                         severity = "high"
@@ -132,15 +149,24 @@ def calculate(request, payload, methods):
                     before, after = monthly[first], monthly[last]
                     evidence.update(first_month=first, first_units=before, last_month=last, last_units=after)
                     if before:
-                        evidence["units_change_pct"] = round((after-before)*100/before, 2)
+                        exact_growth = Decimal(after-before)*100/before
+                        evidence["units_change_pct"] = float(round(exact_growth, 2))
                         if after < before:
                             severity = "medium"
                     else:
                         limits.append(f"{subject} has zero baseline units. Percentage change is undefined.")
                     if start.day != 1 or (end + timedelta(days=1)).day != 1:
                         limits.append("Growth includes partial calendar months.")
+            if request.conditions and pid:
+                raw = dict(evidence, revenue_inr=revenue)
+                if "gross_margin_pct" in evidence:
+                    raw["gross_margin_pct"] = exact_margin
+                if "units_change_pct" in evidence:
+                    raw["units_change_pct"] = exact_growth
+                observe(pid, tool, raw)
             if pid and (tool == "get_sales_history" or (tool == RANK and "replenishment" in methods)):
-                sales[pid] = (units, tid)
+                if tool == "get_sales_history" or pid not in sales:
+                    sales[pid] = (units, tid)
                 if "projection" in methods and projection:
                     evidence.update(forecast_days=projection, projected_units=ceil(units*projection/days))
             add("sales", subject, pid, evidence, [tid], severity)
@@ -153,7 +179,11 @@ def calculate(request, payload, methods):
         for pid, (row, tid) in stocks.items():
             evidence = dict(stock=row.stock, reorder_level=row.reorder, maximum=row.maximum)
             severity = "normal"
-            if re.search("enough|sufficient|adequate", request.objective, re.I):
+            if request.conditions:
+                if row.safety is not None:
+                    evidence["safety_stock"] = row.safety
+                observe(pid, payload.tools[tid], evidence)
+            if (pid in selected and any(r.per for r in request.rankings)) or re.search("enough|sufficient|adequate", request.objective, re.I):
                 evidence["above_reorder_level"] = "yes" if row.stock > row.reorder else "no"
             if row.stock <= row.reorder:
                 severity = "high"
@@ -173,7 +203,9 @@ def calculate(request, payload, methods):
                     if units:
                         evidence["coverage_days"] = round(row.stock*days/units, 2)
                     if "replenishment" in methods:
-                        if request.customer or request.region or request.ranking_for('region') or end != END:
+                        shared_demand = (payload.tools[source] == "get_sales_history" and pid in selected
+                                         and request.ranking_for("product"))
+                        if request.customer or ((request.region or request.ranking_for("region")) and not shared_demand) or end != END:
                             limits.append("Reordering requires unsegmented sales through the snapshot date.")
                         elif pid not in leads or not incoming_task or row.safety is None:
                             limits.append(f"{pid} lacks supplier, safety or incoming stock evidence.")
@@ -183,25 +215,57 @@ def calculate(request, payload, methods):
                             lead, source = leads[pid]
                             sources.extend([source, incoming_task])
                             evidence.update(replenishment(row, units, days, lead, orders[pid]))
+                            if screen == "delivery_risk":
+                                next_date = min((date.fromisoformat(o.expected) for o in orders[pid]), default=None)
+                                horizon = (next_date - END).days if next_date else lead
+                                evidence["delivery_basis"] = str(next_date) if next_date else "estimated lead time"
+                                evidence["days_to_delivery"] = horizon
+                                evidence["before_delivery"] = "yes" if units * horizon > row.stock * days else "no"
                             if evidence["shortfall"] or evidence["stockout_risk"] == "yes":
                                 severity = "high"
                 else:
                     limits.append(f"{pid} lacks matching product sales for coverage.")
             add("inventory", row.product or pid, pid, evidence, sources, severity)
+        if screen:
+            def include(f):
+                e = f.evidence
+                if screen == "delivery_risk":
+                    return e.get("before_delivery") == "yes"
+                return (e.get("incoming_in_time", 0) > 0 and not e["shortfall"] and e["stockout_risk"] == "no")
+            findings = [f for f in findings if f.kind == "inventory" and include(f)]
+            if screen == "delivery_risk":
+                findings.sort(key=lambda f: f.evidence["coverage_days"])
+            if not findings:
+                limits.insert(0, "No confirmed products match the delivery criteria.")
         if selected - stocks.keys():
             limits.append("Stock levels missing for one or more ranked products. Excess stock is unknown.")
-        if "trend" in methods and re.search("declin|falling|decreas", request.objective, re.I) and re.search(
-                "overstock|excess inventory|excess stock", request.objective, re.I):
-            declining = {f.product_id for f in findings if f.evidence.get("units_change_pct", 0) < 0}
-            matching = declining & {f.product_id for f in findings if f.evidence.get("excess_units")}
+        selection = trend_filter(request) if "trend" in methods and not request.conditions else None
+        if request.conditions:
+            matching = set()
+            missing = 0
+            for pid, raw in values.items():
+                observed = {key: raw.get(key) for key in request.condition_metrics}
+                if None in observed.values():
+                    missing += 1
+                elif all(condition.matches(observed) for condition in request.conditions):
+                    matching.add(pid)
+            findings = [f for f in findings if f.product_id in matching]
+            if missing:
+                limits.append(f"{missing} products excluded due to missing comparison data.")
+            if not matching:
+                limits.insert(0, "No confirmed products match all conditions.")
+        if selection:
+            direction, condition = selection
+            matching = {f.product_id for f in findings if f.kind == "sales"
+                        and direction * f.evidence.get("units_change_pct", 0) > 0}
+            if condition:
+                key = "below_reorder_by" if condition == "low" else "excess_units"
+                matching &= {f.product_id for f in findings if f.kind == "inventory" and key in f.evidence}
             findings = [f for f in findings if f.product_id in matching]
             if not matching:
-                limits.append("No confirmed overlap between declining sales and excess inventory.")
-        elif "trend" in methods and re.search(r"\b(?:identify|list|find|show|which)\b.*\b(?:declin|falling|decreas)", request.objective, re.I):
-            declining = {f.product_id for f in findings if f.evidence.get("units_change_pct", 0) < 0}
-            findings = [f for f in findings if f.product_id in declining]
-            if not findings:
-                limits.append("No product with confirmed declining unit sales was found.")
+                trend = "rising" if direction > 0 else "declining"
+                stock = f" and {condition} stock" if condition else ""
+                limits.insert(0, f"No confirmed products with {trend} unit sales{stock}.")
         if "replenishment" in methods and not stocks:
             limits.append("No stock levels available to assess replenishment.")
         if not findings and not limits:

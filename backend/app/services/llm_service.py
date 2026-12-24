@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from functools import lru_cache
 from datetime import timedelta
 import re
@@ -7,23 +8,40 @@ import groq
 from langchain_groq import ChatGroq
 
 from app.core import config
+from app.services.request_contract import RequestParser, constrain
+from app.services.rate_limit import Cooldown, quota
+from app.services import providers, interpretations
+from app.services.diagnostics import InvalidChoice, Operation
 from app.agents.objective import normalize_objective
 from app.agents.workflows import descriptions
-from app.prompts.request_prompt import REQUEST_PROMPT
+from app.prompts.request_prompt import REQUEST_PROMPT, LOCAL_PROMPT
 from app.agents.registry import registry
 from app.schemas.business_request import BusinessRequest, END, START
 
 
 class ProviderFailure(Exception):
-    def __init__(self, status, detail):
+    def __init__(self, status, detail, retry_after=None):
+        self.retry_after = retry_after
         super().__init__(detail)
         self.status = status
 
 
+def _compact_schema(node):
+    """Remove display titles only, keeping property names and validation keywords."""
+    if isinstance(node, dict):
+        if isinstance(node.get("title"), str):
+            del node["title"]
+        for child in node.values():
+            _compact_schema(child)
+    elif isinstance(node, list):
+        for child in node:
+            _compact_schema(child)
+
+
 def structured_model(schema, name):
-    model = ChatGroq(model=config.GROQ_MODEL, api_key=config.GROQ_API_KEY,
-                     temperature=0, timeout=25, max_retries=0)
     shape = schema.model_json_schema()
+    if schema is BusinessRequest:
+        constrain(shape)
     shape["required"] = list(shape["properties"])
     for field in shape["properties"].values():
         field.pop("default", None)
@@ -32,6 +50,11 @@ def structured_model(schema, name):
             definition["required"] = list(definition["properties"])
             for field in definition["properties"].values():
                 field.pop("default", None)
+    if providers.active.get() == "ollama":
+        return providers.local_model(shape)
+    _compact_schema(shape)
+    model = ChatGroq(model=config.GROQ_MODEL, api_key=config.GROQ_API_KEY,
+                     temperature=0, timeout=25, max_retries=0)
     response_format = {
         "type": "json_schema",
         "json_schema": {"name": name, "strict": True, "schema": shape},
@@ -39,9 +62,25 @@ def structured_model(schema, name):
     return model.bind(response_format=response_format)
 
 
-@lru_cache(maxsize=1)
 def build_chain():
-    return REQUEST_PROMPT.partial(workflows=descriptions(), rankers=registry.ranking_help()) | structured_model(BusinessRequest, "business_request")
+    return _chain(providers.active.get())
+
+
+@lru_cache(maxsize=2)
+def _chain(provider):
+    filters = {dept: sorted(names) for dept in registry.departments if (names := registry.filters([dept]))}
+    template = LOCAL_PROMPT if provider == "ollama" else REQUEST_PROMPT
+    prompt = template.partial(workflows=descriptions(), rankers=registry.ranking_help(), extra_filters=str(filters) if filters else "none; omit filters",
+                                    measures=", ".join(f"{k} ({m.unit})" for k, m in registry.measures().items()))
+    return prompt | structured_model(BusinessRequest, "business_request")
+
+
+def clear_caches():
+    _chain.cache_clear()
+    interpretations.clear()
+
+
+build_chain.cache_clear = clear_caches
 
 
 def normalize_period(request, message):
@@ -61,6 +100,9 @@ def normalize_period(request, message):
     if re.search(r"\b(monthly|month.by.month|trend\w*|growth|rising|declin\w*|increasing)\b",
                  request.objective + " " + message, re.I):
         request.monthly = True
+    if ("sales_growth" in request.condition_metrics and not request.start_date and not request.clarification_question
+            and request.intent in ("analysis", "recommendation")):
+        request.clarification_question = "Which time period should I use to measure sales growth?"
     return BusinessRequest.model_validate(request.model_dump())
 
 
@@ -79,64 +121,103 @@ def rejected_output(exc):
     return [("human", "The previous result failed schema validation. Return only valid JSON matching the schema.")]
 
 
-async def validated_call(chain, inputs, parse, emit=None):
-    for attempt in range(2):
-        try:
-            result = await chain.ainvoke(inputs)
-        except groq.BadRequestError as exc:
-            correction = rejected_output(exc)
-            if attempt or not correction:
+@contextmanager
+def model_attempt(operation, attempt, inputs, parser=None, max_attempts=2):
+    """Retry only correctable responses. Record the error before handling it."""
+    correction = None
+    try:
+        with operation.attempt(attempt) as record:
+            try:
+                yield record
+            except groq.BadRequestError as exc:
+                if attempt < max_attempts:
+                    correction = rejected_output(exc)
+                    if parser and correction and correction[0][0] == "assistant":
+                        try:
+                            parser.parse(correction[0][1])
+                        except ValidationError:
+                            if parser.hint:
+                                correction[-1] = ("human", correction[-1][1] + " " + parser.hint)
+                record["retry"] = bool(correction)
                 raise
-            if emit:
-                emit("plan_retry")
-            inputs = dict(inputs, correction=correction)
-            continue
-        try:
+            except (ValidationError, InvalidChoice) as exc:
+                if attempt < max_attempts and record["stage"] == "validation":
+                    correction = feedback(record["response"].content, exc)
+                    if parser and parser.hint:
+                        correction[-1] = ("human", correction[-1][1] + " " + parser.hint)
+                record["retry"] = bool(correction)
+                raise
+    except (groq.BadRequestError, ValidationError, InvalidChoice):
+        if not correction:
+            raise
+        inputs["correction"] = correction
+
+
+async def validated_call(chain, inputs, parse, emit=None, *, operation="structured_call"):
+    call = Operation(operation, inputs.get("department") if operation == "department_tools" else None)
+    inputs = dict(inputs)
+    for attempt in (1, 2):
+        with model_attempt(call, attempt, inputs) as record:
+            with providers.allowance(quota):
+                record["provider_called"] = True
+                result = await chain.ainvoke(inputs)
+            record.update(response=result, stage="validation")
             return parse(result.content)
-        except (ValidationError, InvalidChoice) as exc:
-            if attempt:
-                raise
-            if emit:
-                emit("plan_retry")
-            inputs = dict(inputs, correction=feedback(result.content, exc))
+        if emit:
+            emit("plan_retry")
 
 
-class InvalidChoice(ValueError):
-    """Correctable model choice outside the allowed contract."""
-
-
-def understand(message, history):
-    if not config.GROQ_API_KEY:
+def understand(message, history, *, max_attempts=2, reuse=False):
+    if max_attempts not in (1, 2):
+        raise ValueError("Only one or two attempts allowed")
+    if providers.active.get() == "groq" and not config.GROQ_API_KEY:
         raise ProviderFailure(503, "Configure GROQ_API_KEY in .env and restart Nexora.")
     try:
+        call = Operation("business_request")
+        identity = None
+        if providers.active.get() == "groq":
+            if reuse:
+                identity = interpretations.key(providers.mode.get(), providers.model_name(), message, history)
+            cached = interpretations.lookup(identity) if identity is not None else None
+            if cached is not None:
+                with call.attempt(0) as record:
+                    record.update(stage="cache", cache_hit=True)
+                    return cached
+            history = interpretations.recent(history)
         inputs = dict(message=message, history=history, departments=registry.describe(), start=START, end=END)
-        chain = build_chain()
-        for attempt in range(2):
-            try:
-                result = chain.invoke(inputs)
-            except groq.BadRequestError as exc:
-                correction = rejected_output(exc)
-                if attempt or not correction:
-                    raise
-                inputs["correction"] = correction
-                continue
-            try:
-                request = BusinessRequest.model_validate_json(result.content)
-                break
-            except ValidationError as exc:
-                if attempt:
-                    raise
-                inputs["correction"] = feedback(result.content, exc)
-        return normalize_period(request, message)
+        parser = RequestParser(message, history)
+        for attempt in range(1, max_attempts + 1):
+            with model_attempt(call, attempt, inputs, parser, max_attempts) as record:
+                with providers.allowance(quota):
+                    chain = build_chain()
+                    record["provider_called"] = True
+                    result = chain.invoke(inputs)
+                record.update(response=result, stage="validation")
+                request = parser.parse(result.content)
+                record["stage"] = "normalization"
+                normalized = normalize_period(request, message)
+                if identity is not None:
+                    interpretations.save(identity, normalized)
+                return normalized
+    except providers.LocalError as exc:
+        raise ProviderFailure(503, str(exc)) from None
     except groq.AuthenticationError:
         raise ProviderFailure(503, "Check the server's Groq credentials.") from None
-    except groq.RateLimitError:
-        raise ProviderFailure(429, "Groq rate limit reached. Retry later.") from None
+    except Cooldown as exc:
+        raise ProviderFailure(429, exc.reason, exc.seconds) from None
     except groq.APITimeoutError:
         raise ProviderFailure(504, "Groq timed out.") from None
     except groq.APIConnectionError:
         raise ProviderFailure(503, "Cannot reach Groq.") from None
+    except groq.BadRequestError as exc:
+        if rejected_output(exc):
+            raise ProviderFailure(502, "Groq could not produce a valid structured response after two attempts. Try rephrasing the request.") from None
+        raise ProviderFailure(502, "Groq rejected the request (HTTP 400). Check the model and request format.") from None
+    except groq.APIStatusError as exc:
+        if exc.status_code >= 500:
+            raise ProviderFailure(503, "Groq is temporarily unavailable. Retry shortly.") from None
+        raise ProviderFailure(502, f"Groq rejected the request (HTTP {exc.status_code}).") from None
     except groq.GroqError:
-        raise ProviderFailure(502, "Groq request failed. Check model configuration.") from None
+        raise ProviderFailure(502, "Groq could not process the request. Please retry.") from None
     except (ValueError, TypeError):
         raise ProviderFailure(502, "Invalid structured model response.") from None

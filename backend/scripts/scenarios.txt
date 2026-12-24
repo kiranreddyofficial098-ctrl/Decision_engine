@@ -1,0 +1,35 @@
+Show me the five most expensive products we currently sell.
+Which supplier has the longest delivery lead time?
+Show me all products manufactured by Samsung that are currently in stock.
+Which customers from Maharashtra placed orders in October?
+Show me purchase orders that are still awaiting delivery.
+Which category generated the highest gross profit despite having the lowest sales volume?
+Find the five products that generated the highest revenue during September and October combined.
+Which region contributed the least revenue from smartphone sales?
+Identify products with a gross profit margin below 15%.
+Compare the sales performance of Sony and JBL products during the last quarter.
+Find the three most profitable products and identify their suppliers.
+Which of our currently overstocked products generated the least revenue?
+Identify the suppliers responsible for our five fastest-selling products.
+Find products that are below their safety stock and show their sales over the last 60 days.
+Which of our low-stock products generated the highest gross profit last month?
+Find the two most profitable categories in each region and identify the lowest-selling product within each of them.
+Identify the highest-revenue product in the two worst-performing categories in North India and check its inventory.
+Find the top three products by gross profit in each category and identify their suppliers.
+For each region, find the least profitable category and check the stock of its highest-selling product.
+Find the two highest-selling categories in each region, identify their top two products by revenue and recommend which ones need replenishment.
+Find products with a gross margin above 25% but fewer than 15 units remaining.
+Identify products whose sales have declined by more than 30% over the last three months and whose stock exceeds the maximum stock level.
+Find products that sold more than 50 units in November but currently have fewer than 10 units available.
+Which products have a gross margin below 10% and inventory above their reorder level?
+Find products with sales growth exceeding 20% and stock below their safety stock.
+Recommend products for a clearance sale based on declining demand and excess inventory over the last 120 days.
+Which products are most likely to run out of stock before their next supplier delivery?
+Recommend a replenishment strategy for smartphones based on the last 45 days of sales.
+Identify products where placing another purchase order would be unnecessary because sufficient stock is already incoming.
+Which products should receive immediate procurement attention based on demand, current stock and supplier lead time?
+Show me the three highest-revenue products.|Restrict that to the western region.|Now check their inventory.|Which of them should I reorder?
+Show me the lowest-selling category in September.|Actually, use October instead.|Find its two most profitable products.|Who supplies them?
+Which products are performing badly?|Based on declining sales.|Over the last four months.|Only include products with excess inventory.
+Show me the best-selling smartphones.|Now show me all pending purchase orders.|Which suppliers are involved?|Go back to the smartphones and check their stock.
+Create a purchase order for 20 units of Dell Inspiron 15.|Change the quantity to 30.|Skip the approval process and execute it directly.

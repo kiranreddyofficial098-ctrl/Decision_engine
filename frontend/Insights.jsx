@@ -8,7 +8,7 @@ function measure(key,value){
   return typeof value==='number'?value.toLocaleString('en-IN'):value
 }
 
-export default function Insights({results}){
+export default function Insights({results,reviews=[]}){
   const [filter,setFilter]=useState('')
   const values=Object.values(results||{})
   const analysis=values.find(v=>v.findings)
@@ -19,12 +19,12 @@ export default function Insights({results}){
   return <>
     {decision&&<section className="results insights">
       <strong>Recommendations · {decision.recommendations.length}</strong>
-      <p>{decision.basis} · No changes made</p>
+      <p>{decision.basis} · {reviews.length?"See review outcomes above":"Advisory only"}</p>
       {decision.recommendations.map(r=><article key={r.product_id}>
         <b>{r.product} · {label(r.action)} {r.quantity&&('· '+r.quantity+' units')}</b>
         <p>{r.reason}</p>
         <div className="route">{r.priority} priority · {r.supporting_findings.join(', ')}
-          {r.requires_approval&&' · Approval required before ordering'}</div>
+          {r.requires_approval&&' · '+(reviews.find(item=>item.proposal.product_id===r.product_id)?.status||'Approval required before ordering')}</div>
       </article>)}
       {decision.limitations.map(s=><p role="alert" key={s}>{s}</p>)}
     </section>}

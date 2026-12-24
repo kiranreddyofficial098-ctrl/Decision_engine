@@ -1,16 +1,20 @@
 """Allowed table projections shared by model prompts, validation and dispatch."""
-from app.schemas.research import Query
 
-ROW_FIELDS = {("product_ids", "products"): "product_id", ("category_names", "categories"): "category",
-              ("region_names", "regions"): "region"}
+STANDARD = {"products", "categories", "supplier", "region", "regions", "customer"}
+
+
+def filter_value(query, field):
+    return getattr(query, field) if field in STANDARD else query.filters.get(field, ())
+
+
+def set_filter(payload, field, values):
+    if field in STANDARD:
+        payload[field] = values
+    else:
+        payload["filters"][field] = values
 
 
 def contracts(cap):
-    inputs, outputs = {}, {}
-    for (source, target), column in ROW_FIELDS.items():
-        kind = f"list[{column}]"
-        if issubclass(cap.input_schema, Query) and (target == "products" or getattr(cap, f"accepts_{target}")):
-            inputs[target] = kind
-        if getattr(cap, "exports_product_ids" if column == "product_id" else f"exports_{target}"):
-            outputs[source] = kind
-    return dict(inputs=inputs, outputs=outputs, ranking=cap.ranking.model_dump() if cap.ranking else None)
+    inputs = {key: f"list[{column}]" for key, column in cap.inputs.items()}
+    outputs = {key: f"list[{column}]" for key, column in cap.outputs.items()}
+    return dict(inputs=inputs, outputs=outputs, required_inputs=cap.requires_inputs, ranking=cap.ranking.model_dump() if cap.ranking else None)
