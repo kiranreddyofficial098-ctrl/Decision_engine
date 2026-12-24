@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import load_dotenv, dotenv_values
 
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
@@ -13,5 +13,10 @@ def required_setting(name: str) -> str:
     return value
 
 
+ADMIN_KEY = os.getenv("NEXORA_ADMIN_KEY") or dotenv_values(
+    Path(__file__).resolve().parents[3] / ".env.admin").get("NEXORA_ADMIN_KEY", "")
+
 MONGODB_URI = required_setting("MONGODB_URI")
 MONGODB_DATABASE = required_setting("MONGODB_DATABASE")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
