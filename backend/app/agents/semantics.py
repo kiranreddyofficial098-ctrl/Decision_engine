@@ -96,21 +96,44 @@ def stock_subset(text):
     return matches[0] if len(matches) == 1 else None
 
 
-def ground_unranked_advice(message, data):
-    """A recommendation based on conditions need not select a fixed number of winners."""
-    ranks = data.get("rankings")
-    if (data.get("intent") not in ("analysis", "recommendation", "report")
-            or not data.get("conditions") or data.get("clarification_question")
-            or not isinstance(ranks, list) or len(ranks) != 1 or not isinstance(ranks[0], dict)
-            or ranks[0].get("entity") != "product" or ranks[0].get("per") or ranks[0].get("within")
-            or not re.search(r"\b(?:recommend|suggest|advise)\b", message, re.I)):
-        return
+def explicit_ranking(message):
     # Period lengths are not result limits. Preserve counts, ordering and group requests.
     text = re.sub(r"\b(?:(?:last|past|previous)\s+)?\d+\s+(?:days?|weeks?|months?|years?|quarters?)\b",
                   "", message, flags=re.I)
-    if re.search(rf"\d|\b(?:{WORDS}|{'|'.join(NUMBERS)}|rank\w*|sort\w*|order\w*|prioriti\w*|"
+    return re.search(rf"\d|\b(?:{WORDS}|{'|'.join(NUMBERS)}|rank\w*|sort\w*|order\w*|prioriti\w*|"
                  r"limit\w*|first|last|single|each|per|every|maximum|minimum|"
-                 r"fastest|slowest|largest|smallest|greatest|steepest|biggest|strongest|weakest)\b", text.strip(" .?!"), re.I):
+                 r"fastest|slowest|largest|smallest|greatest|steepest|biggest|strongest|weakest)\b", text.strip(" .?!"), re.I)
+
+
+def ground_unranked_advice(message, data):
+    """Separate decision inputs from explicit requests to rank or filter products."""
+    if (data.get("intent") not in ("analysis", "recommendation", "report")
+            or data.get("write_action") or data.get("order_quantity") is not None
+            or explicit_ranking(message)):
+        return
+    ranks = data.get("rankings") or []
+    if not isinstance(ranks, list) or not all(isinstance(r, dict) for r in ranks):
+        return
+    policy = (re.search(r"\b(?:procurement|purchasing|replenishment|restocking|reordering)\b", message, re.I)
+              and re.search(r"\b(?:should|recommend|suggest|advise|attention|urgency|urgent)\b", message, re.I)
+              and re.search(r"\b(?:demand|sales)\b", message, re.I)
+              and re.search(r"\b(?:inventory|stock)\b", message, re.I)
+              and re.search(r"\blead[ -]times?\b", message, re.I))
+    if policy and not re.search(r"[<>=%]|\b(?:below|above|under|low|high|only|excess|long|short|"
+                                r"custom|specific|thresholds?|separately|compare|versus|also|by region|by category)\b",
+                                message, re.I):
+        question = data.get("clarification_question")
+        if question and (not isinstance(question, str) or not re.search(r"threshold|rank|weight", question, re.I)):
+            return
+        if not data.get("conditions") and not any(r.get("per") or r.get("within") for r in ranks):
+            data.update(intent="recommendation", objective=message.strip(), workflow_hint="replenishment",
+                        departments=["sales", "inventory"], metrics=["replenishment"], rankings=[],
+                        clarification_question=None, population="independent", requires_dependency_planning=False)
+            return
+    if (not data.get("conditions") or data.get("clarification_question")
+            or len(ranks) != 1 or ranks[0].get("entity") != "product"
+            or ranks[0].get("per") or ranks[0].get("within")
+            or not re.search(r"\b(?:recommend|suggest|advise)\b", message, re.I)):
         return
     data.update(intent="recommendation", objective=message.strip(), rankings=[],
                 population="independent", requires_dependency_planning=False)

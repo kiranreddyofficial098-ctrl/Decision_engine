@@ -29,6 +29,7 @@ class Finding(Contract):
     sources: list[str]
     capability: str | None = None
     report: ReportEvidence | None = None
+    calculation: str | None = None
 
 
 class Interpretation(Contract):
@@ -40,6 +41,7 @@ class Analysis(Contract):
     methods: list[str]
     findings: list[Finding]
     interpretations: list[Interpretation] = Field(default_factory=list)
+    interpretation_status: Literal["not_requested", "complete", "partial", "unavailable"] = "not_requested"
     limitations: list[str]
     period: str
 

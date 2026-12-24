@@ -159,8 +159,9 @@ function App(){
         <span className="row"><Icon size={18}/>{title}<ArrowUpRight size={16}/></span>{text}</button>)}</div></div>:
       <article>{messages.map(({message,result:r},index)=><div key={index}><div className="bubble">{message}</div>
         <div className="answer"><Mark/><div><strong>Nexora</strong> <span className="source-name">{{ollama:'Qwen3 4B (local)',groq:'Groq',hybrid:'Hybrid · Groq + Ollama'}[r?.provider||provider]}</span>
-        <p>{r?.message||'Interpreting your request…'}</p>
-        {r?.workflow&&r.request&&<details className="request-info"><summary>Request details</summary>
+        {!r?.workflow&&<p>{r?.message||'Interpreting your request…'}</p>}
+        {r?.workflow&&r.request&&<details className="request-info"><summary>How I understood your request</summary>
+          <p>{r.message}</p>
           <RequestDetails req={r.request}/>
           {r.traceId&&<p>Diagnostic reference <code>{r.traceId.slice(0,12)}</code></p>}</details>}
         {r?.requires_clarification&&<small><MessageSquareText size={14}/> Reply below to continue</small>}</div></div>

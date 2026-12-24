@@ -39,6 +39,7 @@ export default function Insights({results,reviews=[]}){
       {findings.map(f=><article key={f.finding_id}>
         <b>{f.finding_id} · {f.subject}</b>
         <div className="route">{f.kind} · {f.severity} · {f.sources.join(' + ')}</div>
+        {f.calculation&&<p>{f.calculation}</p>}
         {f.report?.rows.length===1&&<dl>{Object.entries(f.report.rows[0]).map(([k,v])=><div key={k}>
           <dt>{label(k)}</dt><dd>{['revenue','price','profit','cost'].includes(k)?money.format(v):v}</dd>
         </div>)}</dl>}

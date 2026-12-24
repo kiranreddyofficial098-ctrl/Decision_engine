@@ -500,6 +500,34 @@ When an inventory comparison also requests product sales, objective normalizatio
 
 Scenario 14 returned OnePlus Nord CE4 with 2 units on hand against safety stock of 3, 52 units sold and INR 1,299,948 in delivered revenue from 2 October through 30 November 2026. The original omission did not recur on a fresh Hybrid replay. A regression fixture simulates missing Sales routing and checks that unrelated products are excluded. All 199 backend tests passed.
 
+### Before Phase 10 - procurement priority recommendations
+
+For standalone procurement advice using demand, inventory and supplier lead time, the parser recognizes these as inputs to the replenishment decision. It removes unrequested rankings and redundant threshold questions for the standard policy. Explicit ranking, group, stock filter and write requests retain their validation. The existing workflow reads delivered sales, inventory, supplier lead times and incoming orders.
+
+The live Hybrid check used the full snapshot because no period was specified. OnePlus Nord CE4 sold 192 units in 365 days. Demand during 14 days rounds up to 8 units. Adding 3 safety units and subtracting 2 on hand and zero timely receipts gives a shortfall of 9 units. No purchase was made. All 208 backend tests passed.
+
+### Before Phase 10 - evidence-based Analysis Agent
+
+The calculation tools still own the figures. The Analysis Agent attaches a Python-generated calculation to supported sales, inventory and comparison findings. The dashboard separates these explanations from AI commentary and preserves the underlying findings and approval controls. The explanations cover stock thresholds, lead-time demand, confirmed arrivals, supply risk, trends, margins and forecasts when the relevant evidence exists.
+
+For contextual questions such as strategy, evaluation or explanation, the selected model receives a structured objective, period and up to twelve prioritized findings. Each finding provides calculated relationships or evidence plus its available fields. The model can explain trade-offs, risks and what to monitor. Routine calculations do not require the interpretation call. Hybrid routes this optional step to Ollama. Model commentary never authorizes an action or supplies a purchase quantity.
+
+The validator checks each insight against its own finding. A reference like `[stock]` renders the calculated value. An explicit reference like `[stock=4]` must match exactly. Supported unit phrases are checked against their corresponding measures. Unknown IDs, mismatched values, ambiguous digits, duplicates and common contradictions are rejected. These checks do not prove every qualitative claim. The displayed interpretation remains advisory.
+
+The agent keeps up to five valid comments without retrying a partially valid batch. A wholly unusable response can use the existing correction attempt. Calculations remain visible when interpretation is unavailable. The analysis status distinguishes not requested, complete, partial and unavailable. Adding new evidence fields supports named references automatically. New unit phrases and calculation explanations belong in backend/app/agents/explanations.py.
+
+Live local verification used Redmi inventory evidence and an assessment prompt. Qwen distinguished the reorder threshold from immediate stockout risk on the first attempt with the final evidence format. Groq routing was verified with simulated responses. No live Groq replay of the saved inventory was performed.
+
+### Before Phase 10 - dashboard answers
+
+Successful AI interpretations appear in the main answer alongside the related finding's subject. Explanations already visible in a summary are not repeated. The evidence panel retains the source IDs. If interpretation fails, the warning and calculated results remain available. This display change makes no additional model calls.
+
+The shared dashboard answer component uses validated workflow evidence, without extra model calls or changes to purchasing rules. Completed requests show a recommendation, report, ranking or product comparison first. The original response, individual findings and source tables remain expandable. Users can search long tables and inspect live progress in Monitor. Grouped rankings retain region and category paths, and supplier and stock details join by product ID. Dates and INR amounts use readable local formatting.
+
+Replenishment answers explain order quantities when the evidence balances. Expected demand during lead time plus safety stock, minus stock on hand and timely deliveries, gives the shortfall. The stock review distinguishes delivery coverage, surplus, products with adequate stock, risk and missing evidence. Approval status distinguishes pending, rejected, stale and simulated orders. No order is submitted by displaying an answer.
+
+Verified against the existing 45-day smartphone workflow. The dashboard showed 36 sales, 12 expected during lead time, 3 safety units, 2 on hand and 0 due in time for OnePlus Nord CE4. The 13-unit proposal remained pending. All nine frontend tests and the production build passed.
+
 ### Before Phase 10 - recommendations based on product filters
 
 For standalone advice with product conditions, the parser removes an unrequested single ungrouped product ranking when the message has no detected count, grouping or ordering requirement. Numeric time windows do not count as result limits. Follow-ups retain context. A regression test injects the unwanted ranking and checks both conditions and the resulting Sales and Inventory reads.

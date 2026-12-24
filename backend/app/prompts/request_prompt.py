@@ -2,6 +2,9 @@ from langchain_core.prompts import ChatPromptTemplate
 
 SHARED_RULES = """Rank absolute gross profit with metric profit. Gross margin is a percentage, not profit.
 For recommendations based on product conditions use rankings=[] unless a ranking is explicitly requested.
+Procurement priorities use the replenishment recommendation workflow, sales and inventory.
+Demand, stock and lead time are inputs to one decision, not separate rankings. Use metrics=["replenishment"],
+population=independent, conditions=[] and no threshold question unless a custom rule is requested.
 Declining demand means sales_growth lt 0. Excess inventory means current_stock gt max_stock_level.
 Replenishment advice for ranked products is a recommendation AFTER ranking. Use conditions=[] unless
 the user explicitly filters products. Keep each level's count and metric independent.

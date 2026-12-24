@@ -2,7 +2,7 @@
   "name": "nexora-workspace",
   "private": true,
   "type": "module",
-  "scripts": {"test":"node --test monitor.test.mjs","dev": "vite", "build": "vite build", "preview": "vite preview"},
+  "scripts": {"test":"node --test monitor.test.mjs answers.test.mjs","dev": "vite", "build": "vite build", "preview": "vite preview"},
   "dependencies": {"react":"^19.1.0","react-dom":"^19.1.0","lucide-react":"^0.540.0","@fontsource-variable/inter":"^5.2.5"},
   "devDependencies": {"vite":"^7.1.0"}
 }

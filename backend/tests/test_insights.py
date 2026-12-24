@@ -1,4 +1,5 @@
 import os
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,6 +8,8 @@ from uuid import uuid4
 from langchain_core.runnables import RunnableLambda
 
 from app.agents.insights import analyze, decide, validate_decision
+from app.agents.explanations import explain, grounded_text, parse_insights
+from app.services.providers import using
 from app.orchestration.graph import initialize_workflow
 from app.orchestration.orchestrator import orchestrate
 from app.schemas.business_request import BusinessRequest
@@ -177,6 +180,66 @@ class Insights(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(messages), 2)
         self.assertIn("BAD", messages[1])
         self.assertNotIn("Phone", messages[0])
+
+    def test_numeric_citations_and_field_units(self):
+        values = dict(stock=4, incoming_in_time=25, coverage_days=16.04, gross_margin_pct=15,
+                      revenue_inr=100, maximum=50, stockout_risk="no")
+        self.assertEqual(grounded_text("Watch [stock=4] and [coverage_days].", values),
+                         "Watch stock 4 and coverage days 16.04.")
+        self.assertIn("₹100", grounded_text("Recorded [revenue_inr=100].", values))
+        self.assertIn("15%", grounded_text("Recorded [gross_margin_pct=15].", values))
+        self.assertTrue(grounded_text("4 units on hand provide 16.04 days of coverage.", values))
+        self.assertTrue(grounded_text("There is no shortfall.", values))
+        for bad in ("[stock=25]", "[missing]", "[stock] days", "25 units on hand", "4% gross margin", "₹4",
+                    "4 days of coverage", "Excess inventory is likely.", "There is a shortage.",
+                    "Buy more now.", "Extra 200", "x"*301):
+            self.assertIsNone(grounded_text(bad, values),bad)
+        self.assertIsNone(grounded_text("There is no stockout risk.",dict(stock=2,stockout_risk="yes")))
+        self.assertIsNone(grounded_text("Sales fell.",dict(units_change_pct=10)))
+
+    def test_partial_batch_keeps_valid_finding_once(self):
+        batch = dict(insights=[None,dict(finding_id="unknown",explanation="Unknown."),
+            dict(finding_id="A",explanation="[stock=5]"),dict(finding_id="A",explanation="[stock=2]"),
+            dict(finding_id="A",explanation="Duplicate."),dict(finding_id="B",explanation="5 units on hand.")])
+        items, rejected = parse_insights(json.dumps(batch), {"A":{"stock":2},"B":{"stock":5}})
+        self.assertEqual(rejected,4)
+        self.assertEqual([x.finding_id for x in items],["A","B"])
+        with self.assertRaises(InvalidChoice):
+            parse_insights("{}", {})
+
+    async def test_partial_insights_skip_retry_across_modes(self):
+        for mode in ("groq", "ollama", "hybrid"):
+            messages=[]
+            def respond(prompt):
+                messages.append(prompt.to_string())
+                return SimpleNamespace(content=json.dumps({"insights":[
+                    dict(finding_id="F1", explanation="Unverified [units=25]."),
+                    dict(finding_id="F2", explanation="Delivery delays could erode the buffer.")]}))
+            self.model.return_value = RunnableLambda(respond)
+            with using(mode):
+                result = await analyze(request(objective="Explain replenishment risk"),self.payload,None)
+            self.assertEqual(result.interpretation_status,"partial")
+            self.assertEqual(len(messages),1)
+            self.assertEqual(result.interpretations[0].finding_id,"F2")
+            self.assertIn("shortfall is 14",result.findings[-1].calculation)
+            self.assertIn("lead_time_target",messages[0])
+            decision = await decide(request(),decision_input(result),None)
+            self.assertEqual(decision.recommendations[0].quantity,14)
+
+    async def test_interpretation_failure_preserves_facts(self):
+        self.model.return_value = RunnableLambda(lambda _:SimpleNamespace(content='{"insights":[]}'))
+        output = await analyze(request(objective="Assess replenishment risk"), self.payload, None)
+        self.assertEqual(output.interpretation_status,"unavailable")
+        self.assertIn("before delivery", output.findings[-1].calculation)
+        self.assertEqual(output.interpretations,[])
+
+    def test_calculations_do_not_invent_missing_values(self):
+        self.assertIsNone(explain({"stock":4}))
+        self.assertIn("25%",explain({"gross_margin_pct":25}))
+        self.assertIn("-50%",explain(dict(first_month="Aug",last_month="Nov",first_units=6,
+                                          last_units=3,units_change_pct=-50)))
+        self.assertIn("Confirmed arrivals cover",explain(dict(stock=1,lead_demand=3,lead_days=4,
+            safety_stock=1,incoming_in_time=3,shortfall=0,stockout_risk="no")))
 
     async def test_hybrid_method_choice(self):
         calls = []

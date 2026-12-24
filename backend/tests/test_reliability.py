@@ -27,6 +27,26 @@ def output(**changes):
 
 @patch("app.services.llm_service.config.GROQ_API_KEY", "offline")
 class Reliability(IsolatedAsyncioTestCase):
+    async def test_procurement_factors_are_not_rankings(self):
+        text = "Which items should receive procurement attention based on supplier lead times, inventory and sales?"
+        ranks = [dict(entity="product", metric=metric, limit=5, direction="descending")
+                 for metric in ("units_sold", "revenue")]
+        for rankings, question in [(ranks, None), ([], "What thresholds should I apply?")]:
+            raw = output(intent="recommendation", objective=text, departments=["sales","inventory"],
+                         metrics=["current_stock","lead_time_days","units_sold"], conditions=[],
+                         rankings=rankings, clarification_question=question)
+            req = RequestParser(text).parse(raw.content)
+            self.assertFalse(req.rankings)
+            self.assertIsNone(req.clarification_question)
+            plan = await propose(req, registry.discover(req.departments))
+            self.assertEqual({t.capability for t in plan.tasks},
+                             {"get_stock_levels","get_sales_history","get_supplier_details","get_incoming_stock"})
+        raw = output(intent="recommendation", objective=text, conditions=[], rankings=ranks[:1])
+        for prefix in ["Rank the top five products. ", "Only include low stock. "]:
+            self.assertTrue(RequestParser(prefix+text).parse(raw.content).rankings)
+        write = output(intent="write", objective=text, conditions=[], rankings=[])
+        self.assertEqual(RequestParser(text).parse(write.content).intent,"write")
+
     async def test_conditional_advice_without_requested_ranking(self):
         text = "Recommend products for a clearance sale based on declining demand and excess inventory over the last 120 days."
         raw = output(intent="recommendation", objective="Rank products for clearance",
