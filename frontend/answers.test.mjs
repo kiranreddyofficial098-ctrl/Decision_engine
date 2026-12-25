@@ -58,6 +58,12 @@ test('answer renders calculations, approval outcomes, empty results and ordinary
     assert.match(render(data,'completed',review('executed')),/Approved in simulation/)
     assert.match(render(data,'completed',review('rejected')),/No order was created/)
     assert.match(render(results([])),/No matching results/)
+    const catalogue=(catalogue_view,rows)=>render(results([{report:{
+      capability:'get_product_details',catalogue_view,rows
+    }}]))
+    assert.match(catalogue('categories',[{category:'Audio'}]),/Product categories.*Audio/)
+    assert.match(catalogue('products',[{category:'Audio',product:'Speaker',brand:'JBL'},
+      {category:'Laptops',product:'Notebook',brand:'Dell'}]),/Products by category.*Audio.*Speaker.*Laptops.*Notebook/)
     const explained=results([{...stock('Redmi',{stock:4}),finding_id:'F1',calculation:'The target is covered.'}])
     explained.T1.interpretation_status='partial'
     explained.T1.interpretations=[{finding_id:'F1',explanation:'Incoming stock may cover demand.'}]

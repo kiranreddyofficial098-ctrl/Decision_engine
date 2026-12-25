@@ -161,6 +161,14 @@ def summarize(analysis):
             continue
         if f.report:
             tab = f.report
+            if tab.catalogue_view and tab.rows:
+                names = sorted({row.category for row in tab.rows if row.category})
+                count = len(tab.rows)
+                label = f"{len(names)} " + ("category" if len(names) == 1 else "categories")
+                if tab.catalogue_view == "products":
+                    label = f"{count} " + ("product" if count == 1 else "products") + " across " + label
+                lines.append(f"The catalogue contains {label} — {', '.join(names)}.")
+                continue
             if tab.extremes and tab.rows and not tab.truncated:
                 shared = {r.category or r.region for r in tab.rows}
                 for direction, column in tab.extremes:

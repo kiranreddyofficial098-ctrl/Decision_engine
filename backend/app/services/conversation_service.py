@@ -9,6 +9,7 @@ from app.orchestration.graph import initialize_workflow
 from app.orchestration.events import remember
 from app.orchestration.state import WorkflowSummary
 from app.services.llm_service import understand
+from app.agents.catalogue_views import browse
 from app.services.followups import resolve_followup
 from app.services.providers import using
 
@@ -43,7 +44,7 @@ def _chat(payload, reuse):
             raise ConversationConflict
         history = previous[1] if previous else []
 
-    request = resolve_followup(payload.message, previous[3] if previous else None)
+    request = browse(payload.message) or resolve_followup(payload.message, previous[3] if previous else None)
     if request is None:
         request = understand(payload.message, history, reuse=reuse, previous=previous[3] if previous else None)
     if request.intent == "write" and request.write_action == "purchase_order":

@@ -81,6 +81,7 @@ export default function Answer({run}){
   const hasSales=analysis.findings.some(f=>f.kind==='sales'||f.kind==='comparison'||f.report?.rows.some(r=>r.revenue!=null))
   const productRows=[...products.values()].map(p=>prioritize({product:p.product,...p.values}))
   const heading=decision?(actions.length===1?'Recommended action':actions.length?`${actions.length} recommended actions`:'No action proposed'):
+    reports.length===1&&reports[0].catalogue_view?(reports[0].catalogue_view==='categories'?'Product categories':'Products by category'):
     ranked.length?'Ranked results':productRows.length?`${productRows.length} ${productRows.length===1?'product':'products'} found`:
       reports.length===1?title(reports[0].capability):reports.length?'Report results':analysis.findings.length?'Analysis':'No matching results'
   const needsSummary=!decision&&(!reports.length&&!productRows.length||reports.some(t=>t.extremes?.length)||
@@ -120,6 +121,14 @@ export default function Answer({run}){
       if(!rank&&t.capability==='get_supplier_details'&&ranked.some(r=>r.ranking.entity==='product'))return null
       const caption=rank?`${rank.direction==='ascending'?'Lowest':'Top'} ${rank.limit} · ${title(rank.entity)} by ${title(rank.metric).toLowerCase()}${rank.per?' per '+rank.per:''}`:
         reports.length===1?`${t.rows.length} ${t.rows.length===1?'record':'records'}`:title(t.capability)
+      if(t.catalogue_view==='products'){
+        const groups=new Map()
+        for(const row of t.rows){
+          if(!groups.has(row.category))groups.set(row.category,[])
+          groups.get(row.category).push({product:row.product,brand:row.brand})
+        }
+        return [...groups].map(([category,items])=><Grid key={category} caption={category+' · '+items.length} rows={items}/>)
+      }
       if(t.operation_step)return <Grid key={i} caption={t.scope} rows={operationRows(t)}/>
       const rows=rank?rankingRows(t,suppliers,products):t.rows.map(({product_id,...r})=>prioritize(r.product?r:{...r,product_id}))
       return <Grid key={i} caption={caption} rows={rows} scope={!rank?t.scope:null} limit={rank?.per?20:10}/>

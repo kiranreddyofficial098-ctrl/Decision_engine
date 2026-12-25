@@ -500,6 +500,20 @@ When an inventory comparison also requests product sales, objective normalizatio
 
 Scenario 14 returned OnePlus Nord CE4 with 2 units on hand against safety stock of 3, 52 units sold and INR 1,299,948 in delivered revenue from 2 October through 30 November 2026. The original omission did not recur on a fresh Hybrid replay. A regression fixture simulates missing Sales routing and checks that unrelated products are excluded. All 199 backend tests passed.
 
+### Before Phase 10 - browsing the product catalogue
+
+Standalone requests to list categories or products use the [catalogue resolver](backend/app/agents/catalogue_views.py). It accepts simple browsing commands and questions in any model mode, including a fresh catalogue question in an existing conversation. It skips model interpretation for these clear requests. Filtered, ranked, inventory and sales questions continue through the existing interpretation paths. The shared model prompt also describes the two catalogue metrics for other phrasings.
+
+Sales reads the current product master through `get_product_details`. This includes products without sales and does not imply stock availability. The report returns distinct sorted category names or product names and brands grouped by category. The dashboard renders each group separately. No additional collection, model call or write permission is needed. [Snapshot tests](backend/tests/test_catalogue.py) compare both answers in a single conversation with the current MongoDB records.
+
+### Before Phase 10 - filters, groups and ranking dependencies
+
+The shared [interpretation prompt](backend/app/prompts/request_prompt.py) distinguishes a filter on candidates, separate winners per group (`per`) and a dependency on another ranking (`within`). A named product type belongs in categories even when the user omits the word “products”.
+
+Each [ranking contract](backend/app/schemas/ranking.py) can declare a `filter_field` matching a request field or registered department filter. Before validation, [Python](backend/app/agents/ranking.py) clears a redundant parent reference when that dimension is filtered and no parent ranking is present or detected in the wording. A single fixed value also removes a redundant grouping unless explicitly requested. Multiple values retain grouping. Genuine ranked parents stay intact. Missing parents without a matching filter still fail validation. The corrective prompt explains how to set both fields within the existing retry budget.
+
+[Regression tests](backend/tests/test_chat.py) cover category, supplier and region filters, grouping, real parents and targeted retry feedback. A live Hybrid interpretation selected smartphones only and ranked five products by units sold on the first attempt. A separate read-only MongoDB sales tool check confirmed five smartphone rows. This normalization depends on a supplied filter and does not infer missing catalogue names from arbitrary text.
+
 ### Before Phase 10 - structured conversation state and incremental updates
 
 The [chat service](backend/app/services/conversation_service.py) still tries the Python shortcuts first. For other turns following a validated read, [turns.py](backend/app/services/turns.py) projects the active business fields from the last request. The model sees that selection, the latest message and recent history. The active selection takes precedence over older wording. A new conversation, or a turn following a write or unsupported topic, uses the full interpretation contract.

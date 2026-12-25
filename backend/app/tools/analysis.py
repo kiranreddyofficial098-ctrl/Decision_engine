@@ -5,6 +5,7 @@ from decimal import Decimal
 from math import ceil
 import re
 
+from app.agents.catalogue_views import catalogue_view, project
 from app.agents.semantics import trend_filter, supply_screen, aggregate_extremes
 from app.agents.ranking import RANK, stock_check
 from app.schemas.insights import Analysis, Finding, ReportEvidence
@@ -77,7 +78,10 @@ def calculate(request, payload, methods):
             selected.update(ids)
             table = table.model_copy(update={"rows": tuple(r for r in table.rows if r.product_id in ids)})
         if request.intent == "report" or (table.ranking and any(r.per for r in request.rankings)):
-            report = ReportEvidence(**table.model_dump(), capability=tool,
+            view = catalogue_view(request) if tool == "get_product_details" else None
+            if view:
+                table = project(table, view)
+            report = ReportEvidence(**table.model_dump(), capability=tool, catalogue_view=view,
                                     extremes=aggregate_extremes(request.objective) if not table.ranking and tool in
                                     ("get_category_sales", "get_regional_sales") else (),
                                     region=request.region if request.region and tool in {

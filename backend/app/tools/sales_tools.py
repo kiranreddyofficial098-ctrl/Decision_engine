@@ -7,9 +7,10 @@ from app.schemas.ranking import RankingContract
 
 METRICS = {"units_sold": "units", "revenue": "revenue", "profit": "profit"}
 GROUPS = {"product": ("region", "category"), "category": ("region",)}
-RANKINGS = {entity: RankingContract(entity=entity, groups=GROUPS.get(entity, ()), nested_groups=entity == "product", metrics=({**METRICS, "selling_price": "price"} if entity == "product" else METRICS), default_metric='units_sold', identity=key, maximum=limit)
-            for entity, key, limit in (("product", "product_id", 500), ("category", "category", 6),
-                                       ("region", "region", 500))}
+RANKINGS = {entity: RankingContract(entity=entity, filter_field=field, groups=GROUPS.get(entity, ()), nested_groups=entity == "product", metrics=({**METRICS, "selling_price": "price"} if entity == "product" else METRICS), default_metric='units_sold', identity=key, maximum=limit)
+            for entity, key, field, limit in (("product", "product_id", "products", 500),
+                                              ("category", "category", "categories", 6),
+                                              ("region", "region", "region", 500))}
 
 
 def rank_sales(rows, catalogue, people, rank, *, include_ties=False):

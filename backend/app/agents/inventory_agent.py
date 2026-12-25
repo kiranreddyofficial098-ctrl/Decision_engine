@@ -38,7 +38,7 @@ EVIDENCE = {
     "get_incoming_stock": ("replenishment",),
     "get_supplier_details": ("replenishment", "supplier_lookup"),
 }
-LEAD_RANK = RankingContract(entity="supplier", identity="supplier", metrics={"lead_time_days": "lead_days"},
+LEAD_RANK = RankingContract(entity="supplier", filter_field="supplier", identity="supplier", metrics={"lead_time_days": "lead_days"},
                             maximum=500, default_metric="lead_time_days")
 inventory_agent = Agent(refine_selection=refine, name="inventory_agent", department="inventory",
                         description="physical stock, stock movements, suppliers and purchase orders",

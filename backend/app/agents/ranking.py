@@ -122,6 +122,35 @@ def resolve_rank_question(message, data):
         data["clarification_question"] = None
 
 
+def ground_filtered_rankings(message, data):
+    """A filter restricts candidates without introducing a ranked parent."""
+    ranks = data.get("rankings")
+    if not isinstance(ranks, list) or not ranks or data.get("operations"):
+        return
+    if not all(isinstance(r, dict) and isinstance(r.get("entity"), str) for r in ranks):
+        return
+    from app.agents.registry import registry
+    from app.schemas.ranking import explicit_groups
+    rankers = registry.rankers()
+    text = message + " " + str(data.get("objective", ""))
+    requested, _ = ranking_levels(text, rankers)
+    extras = data.get("filters")
+    named = {f["name"]: f.get("values") for f in extras
+             if isinstance(f, dict) and isinstance(f.get("name"), str)} if isinstance(extras, list) else {}
+    for entity, (_, capability) in rankers.items():
+        field = capability.ranking.filter_field
+        values = data.get(field, named.get(field)) if field else None
+        if not values or entity in requested or any(r["entity"] == entity for r in ranks):
+            continue
+        grouped = explicit_groups(text, [entity])
+        single = isinstance(values, str) or (isinstance(values, list) and len(values) == 1)
+        for rank in ranks:
+            if rank.get("within") == entity:
+                rank["within"] = None
+            if single and not grouped and rank.get("per") == entity:
+                rank["per"] = None
+
+
 def ground_nested_selection(message, data):
     """Compile an explicit chain of pooled rankings before validating redundant step IDs."""
     if (not isinstance(data, dict) or data.get("intent") not in ("report","analysis","recommendation")

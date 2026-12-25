@@ -13,6 +13,7 @@ class SharedInput(Contract):
 
 
 class ReportEvidence(Table):
+    catalogue_view: Literal["products", "categories"] | None = None
     operation_step: int | None = None
     extremes: tuple[tuple[Literal["max", "min"], Literal["profit", "revenue", "units"]], ...] = ()
     capability: str

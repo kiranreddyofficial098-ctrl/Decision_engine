@@ -1,5 +1,6 @@
 """Retail-specific evidence requirements and keyword disambiguation."""
 import re
+from app.agents.catalogue_views import catalogue_view
 from app.agents.ranking import stock_check
 from app.agents.semantics import inventory_selector, needs_supply, supply_screen, extreme_dimension
 from app.agents.workflows import CATEGORY, STOCK
@@ -22,6 +23,8 @@ def refine(agent, request, matches, required):
             matches = [m for m in matches if m != "get_supplier_details"]
             required.add("get_incoming_stock")
     if agent.department == "sales":
+        if catalogue_view(request) and not required:
+            return ["get_product_details"], {"get_product_details"}
         if required and request.intent == "report" and not request.rankings and extreme_dimension(text):
             return sorted(required), required
         if "brand_sales" in request.metrics or ("brand" in text and "compar" in text):

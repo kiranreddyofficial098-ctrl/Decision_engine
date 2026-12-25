@@ -6,7 +6,7 @@ import re
 from app.schemas.research import START, END
 from pydantic import ValidationError
 from app.agents.registry import registry
-from app.agents.ranking import ground_nested_selection, ground_rank_fields, resolve_rank_question
+from app.agents.ranking import ground_filtered_rankings, ground_nested_selection, ground_rank_fields, resolve_rank_question
 from app.agents.semantics import (ground_extremes, ground_ranked_advice, ground_ranked_subset,
                                   ground_supplier_lookup, ground_unranked_advice)
 from app.services.thresholds import ground_thresholds
@@ -343,6 +343,7 @@ def ground_intent(message, data, *, has_history):
         ground_brand_report(message, data)
         ground_delivery_report(message, data)
     ground_thresholds(message, data, registry.measures())
+    ground_filtered_rankings(message, data)
     ground_nested_selection(message, data)
     if data.get("operations") or data.get("totals_by"):
         return
@@ -403,7 +404,13 @@ class RequestParser:
                 if "conditions" in fields:
                     self.hint += f" Metrics: {sorted(registry.measures())}. Operators: gt,gte,lt,lte,eq."
                 if "rankings" in fields:
-                    self.hint += registry.ranking_help()
+                    if any(path.endswith(".within") for path in paths):
+                        self.hint += (
+                            " The parent is missing or invalid. within must name a different entity"
+                            " ranked in this same list. For a fixed filter set within=null and per=null."
+                            " For separate winners per unranked group use within=null and per=the group."
+                            " Do not invent a parent ranking.")
+                    self.hint += " " + registry.ranking_help()
                 if "filters" in fields:
                     self.hint += f" Allowed filters: {sorted(registry.filters(registry.departments))}."
             raise

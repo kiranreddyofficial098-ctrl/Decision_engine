@@ -176,6 +176,50 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(order["requires_approval"])
         self.assertEqual(self.provider.call_count,3)
 
+    def test_filter_is_not_a_ranked_parent(self):
+        for field, scope, entity, text in [
+            ("categories", ["smartphones"], "category", "show me the best selling smartphones"),
+            ("region", "West", "region", "Highest selling products in West"),
+            ("supplier", "Vendor A", "supplier", "Best selling products from Vendor A"),
+        ]:
+            for group in (None, entity):
+                with self.subTest(field=field, group=group):
+                    rank = dict(entity="product", metric="units_sold", direction="descending",
+                                limit=5, within=entity, per=group)
+                    self.answer(intent="report", objective=text, rankings=[rank], **{field:scope})
+                    result = llm.understand(text, [], max_attempts=1)
+                    self.assertEqual(getattr(result, field), scope)
+                    self.assertIsNone(result.rankings[0].within)
+                    self.assertIsNone(result.rankings[0].per)
+                    self.assertIsNone(result.clarification_question)
+        self.assertEqual(self.provider.call_count, 6)
+
+    def test_filter_preserves_group_and_ranked_parent(self):
+        rank = dict(entity="product", metric="revenue", direction="descending", limit=2,
+                    within="category", per="category")
+        text = "Top two products by revenue in each category"
+        self.answer(intent="report", objective=text, categories=["Laptops","Smartphones"], rankings=[rank])
+        result = llm.understand(text, [], max_attempts=1)
+        self.assertIsNone(result.rankings[0].within)
+        self.assertEqual(result.rankings[0].per, "category")
+        parent = dict(entity="category", metric="revenue", direction="descending", limit=1)
+        text = "Top two products by revenue in the highest revenue category"
+        self.answer(intent="report", objective=text, categories=["Laptops","Smartphones"],
+                    rankings=[parent, dict(rank, per=None)])
+        result = llm.understand(text, [], max_attempts=1)
+        self.assertEqual(result.ranking_for("product").within, "category")
+
+    def test_missing_parent_gets_specific_feedback(self):
+        rank = dict(entity="product", metric="revenue", direction="descending", limit=2)
+        self.answer(intent="report", rankings=[dict(rank, within="category")])
+        invalid = self.provider.return_value
+        self.answer(intent="report", rankings=[rank])
+        self.provider.side_effect = [invalid, self.provider.return_value]
+        result = llm.understand("Top two products by revenue", [])
+        self.assertIsNone(result.rankings[0].within)
+        self.assertEqual(self.provider.call_count, 2)
+        self.assertIn("within=null", self.provider.call_args.kwargs["messages"][-1]["content"])
+
     async def test_incremental_scope_and_shortcut(self):
         self.answer(intent="report", objective="Top two products by revenue in West",
                     region="West", metrics=["revenue"], rankings=[

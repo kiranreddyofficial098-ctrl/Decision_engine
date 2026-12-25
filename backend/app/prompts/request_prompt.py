@@ -24,15 +24,20 @@ An attribute lookup needs no name or threshold. Rank an entity only when explici
 Replenishment is advice based on demand, stock and lead time. Only filter candidates if requested.
 Use products for named models, product IDs and brands including manufacturers. Use supplier only for
 a named vendor, customer only for a named buyer, region for a specific region or state.
-Categories are named catalogue filters only. Brand comparisons use brand_sales.
+Put named product types in categories, even when they are the noun being ranked.
+Rank the products and retain the type filter. State the full business goal in objective.
+For catalogue lists use report, sales only. Use metric catalogue_categories for distinct category
+names or catalogue_products for products with their categories. No sales breakdown, stock check,
+ranking or clarification is needed to list the whole catalogue. Brand comparisons use brand_sales.
 
 Rankings: {rankers}. One entry per requested ranking, including ranked parents.
 Sales defaults to units_sold. Profitable means gross profit (profit). Gross margin is a percentage.
 Keep each level's metric, direction and count. Highest/best=descending, lowest/worst=ascending.
 Singular limit 1; lists use requested count or 5. Keep independent lists separate.
-within names the immediate ranked parent. per names the group that gets its own winners.
-Across selected parents use within only. For EACH selected parent set both to parent.
-For an unranked group use per only. A fixed region or category is a filter, never a group.
+Named values restrict candidates via filters. For one ranked list with filters set within and per null.
+within MUST reference another entry's entity in rankings, the immediate ranked parent.
+per gives each group its own winners. For unranked groups set per only, within null.
+Across ranked parents use within only. For EACH ranked parent set both to that parent.
 Use totals_by only for explicit grouped totals or successive rollups, one list of dimensions per
 total, in requested order. Otherwise []. Never add totals just to rank, compare or check stock.
 

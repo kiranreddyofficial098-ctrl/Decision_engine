@@ -48,6 +48,7 @@ class Ranking(BaseModel):
 class RankingContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     entity: str
+    filter_field: str | None = None
     metrics: dict[str, str]
     identity: str
     maximum: int = Field(gt=0)
