@@ -12,7 +12,7 @@ from langchain_groq import ChatGroq
 from app.core import config
 from app.services.request_contract import RequestParser, constrain
 from app.services.rate_limit import Cooldown, quota
-from app.services import providers, interpretations, request_contract, thresholds
+from app.services import turns, providers, interpretations, request_contract, thresholds
 from app.agents import semantics, workflows, ranking
 from app.services.diagnostics import InvalidChoice, Operation
 from app.agents.objective import normalize_objective
@@ -41,7 +41,7 @@ def _compact_schema(node):
 
 
 def structured_model(schema, name):
-    shape = schema.model_json_schema()
+    shape = turns.Turn.provider_schema() if schema is turns.Turn else schema.model_json_schema()
     if schema is BusinessRequest:
         constrain(shape)
     shape["required"] = list(shape["properties"])
@@ -106,20 +106,24 @@ def _version():
         ranking.WORDS, ranking.LOW, ranking.NUMBERS,
         [(r.name, r.intents, sorted(r.metrics), r.tools, r.edges, r.methods,
           r.monthly, r.ranking, id(r.eligible)) for r in workflows.REGISTRY],
-        id(RequestParser.parse), id(normalize_objective), id(normalize_period),
+        turns.RULES, id(turns.TurnParser.parse), id(turns.Turn.provider_schema.__func__), id(RequestParser.parse), id(normalize_objective), id(normalize_period),
     )
     state = (provider, providers.model_name(), repr(_template(provider).messages),
              _bindings(), shape, agents, list(schemas.values()), rules)
     return sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def build_chain(version=None):
-    return _chain(providers.active.get(), version or _version())
+def build_chain(version=None, *, incremental=False):
+    return _chain(providers.active.get(), version or _version(), incremental)
 
 
-@lru_cache(maxsize=2)
-def _chain(provider, version):
+@lru_cache(maxsize=4)
+def _chain(provider, version, incremental):
     prompt = _template(provider).partial(**_bindings())
+    if incremental:
+        from app.prompts.request_prompt import template
+        prompt = template(prompt.messages[0].prompt.template + turns.RULES).partial(**_bindings())
+        return prompt | structured_model(turns.Turn, "conversation_update")
     return prompt | structured_model(BusinessRequest, "business_request")
 
 
@@ -236,7 +240,7 @@ async def validated_call(chain, inputs, parse, emit=None, *, operation="structur
             emit("plan_retry")
 
 
-def understand(message, history, *, max_attempts=2, reuse=False):
+def understand(message, history, *, max_attempts=2, reuse=False, previous=None):
     if max_attempts not in (1, 2):
         raise ValueError("Only one or two attempts allowed")
     if providers.active.get() == "groq" and not config.GROQ_API_KEY:
@@ -244,10 +248,12 @@ def understand(message, history, *, max_attempts=2, reuse=False):
     try:
         call = Operation("business_request")
         version = _version()
+        current = turns.selection(previous)
+        selection = json.dumps(current, sort_keys=True, separators=(",", ":")) if current else ""
         identity = None
         if providers.active.get() == "groq":
             if reuse:
-                identity = interpretations.key(providers.mode.get(), providers.model_name(), message, history, version)
+                identity = interpretations.key(providers.mode.get(), providers.model_name(), message, history, version + selection)
             cached = interpretations.lookup(identity) if identity is not None else None
             if cached is not None:
                 with call.attempt(0) as record:
@@ -255,11 +261,15 @@ def understand(message, history, *, max_attempts=2, reuse=False):
                     return cached
             history = interpretations.recent(history)
         inputs = dict(message=message, history=history)
-        parser = RequestParser(message, history)
+        if current:
+            inputs["message"] = json.dumps({"selection": current, "message": message}, separators=(",", ":"))
+            parser = turns.TurnParser(message, current)
+        else:
+            parser = RequestParser(message, history)
         for attempt in range(1, max_attempts + 1):
             with model_attempt(call, attempt, inputs, parser, max_attempts) as record:
                 with providers.allowance(quota):
-                    chain = build_chain(version)
+                    chain = build_chain(version, incremental=bool(current))
                     if inputs.pop("retry_low_reasoning", False):
                         record["reasoning_effort"] = "low"
                         chain = chain.first | chain.last.bind(reasoning_effort="low")
@@ -269,6 +279,9 @@ def understand(message, history, *, max_attempts=2, reuse=False):
                 if parser.repair is not None:
                     record["correction_strategy"] = "merge_invalid_fields"
                 request = parser.parse(result.content)
+                if current and parser.clarifying:
+                    # Ambiguous text can mention dates or thresholds without selecting them.
+                    return request
                 record["stage"] = "normalization"
                 normalized = normalize_period(request, message)
                 if identity is not None:
@@ -286,7 +299,8 @@ def understand(message, history, *, max_attempts=2, reuse=False):
         raise ProviderFailure(503, "Cannot reach Groq.") from None
     except groq.BadRequestError as exc:
         if rejected_output(exc):
-            raise ProviderFailure(502, "Groq could not produce a valid structured response after two attempts. Try rephrasing the request.") from None
+            attempts = "two attempts" if max_attempts == 2 else "one attempt"
+            raise ProviderFailure(502, f"Groq could not produce a valid structured response after {attempts}. Try rephrasing the request.") from None
         raise ProviderFailure(502, "Groq rejected the request (HTTP 400). Check the model and request format.") from None
     except groq.APIStatusError as exc:
         if exc.status_code >= 500:

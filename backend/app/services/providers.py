@@ -64,7 +64,7 @@ def local_model(shape):
 
     def invoke(prompt):
         messages = [{"role": roles[msg.type], "content": msg.content} for msg in prompt.to_messages()]
-        think = (config.OLLAMA_SELECTIVE_THINKING and shape.get("title") == "BusinessRequest"
+        think = (config.OLLAMA_SELECTIVE_THINKING and shape.get("title") in ("BusinessRequest", "Turn")
                  and not messages[-1]["content"].startswith("Validation failed.")
                  and needs_reasoning(messages[-1]["content"]))
         payload = dict(model=config.OLLAMA_MODEL, messages=messages, format=shape, stream=False,

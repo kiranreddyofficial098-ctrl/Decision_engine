@@ -45,7 +45,7 @@ def _chat(payload, reuse):
 
     request = resolve_followup(payload.message, previous[3] if previous else None)
     if request is None:
-        request = understand(payload.message, history, reuse=reuse)
+        request = understand(payload.message, history, reuse=reuse, previous=previous[3] if previous else None)
     if request.intent == "write" and request.write_action == "purchase_order":
         if len(request.products) != 1 or not request.order_quantity or request.order_quantity < 1:
             request.clarification_question = "Which single product and how many units should I propose? Use a product ID or full model name."

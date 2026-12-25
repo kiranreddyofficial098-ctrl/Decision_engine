@@ -27,7 +27,14 @@ async def replay(key, message, cid=None):
          patch("app.services.conversation_service.remember") as remember, \
          patch("app.services.llm_service.ChatGroq", side_effect=AssertionError("AI routing requested")), \
          patch("app.agents.insights.ask", side_effect=groq.GroqError("Offline evaluation")):
-        model.return_value.invoke.return_value = SimpleNamespace(content=json.dumps(fixtures()[key]))
+        def simulate(inputs):
+            data = fixtures()[key]
+            if model.call_args.kwargs.get("incremental"):
+                fields = json.loads(inputs["message"])["selection"]
+                data = dict(action="new", objective=data["objective"],
+                            changes=[{k:v} for k,v in data.items() if k in fields and k != "objective"])
+            return SimpleNamespace(content=json.dumps(data))
+        model.return_value.invoke.side_effect = simulate
         reply = chat(ChatInput(message=message,conversation_id=cid))
         history = (model.return_value.invoke.call_args.args[0]["history"] if model.return_value.invoke.called
                    else _sessions[reply.conversation_id][1][:-2])

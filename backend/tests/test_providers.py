@@ -100,6 +100,7 @@ class Providers(unittest.IsolatedAsyncioTestCase):
         original = (await self.send()).json()
         cid = original["conversation_id"]
         self.assertEqual((await self.send("groq",conversation_id=cid)).status_code,409)
+        self.local.return_value = local_answer(action="update", objective="Show stock levels", changes=[])
         self.assertEqual((await self.send(conversation_id=cid)).status_code,200)
         self.assertEqual([m["role"] for m in self.local.call_args.kwargs["json"]["messages"]],
                          ["system","user","assistant","user"])

@@ -32,6 +32,11 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.provider.return_value = {"choices": [{"index": 0, "finish_reason": "stop",
             "message": {"role": "assistant", "content": json.dumps(data | updates)}}]}
 
+    def turn(self, action, objective, **changes):
+        payload = dict(action=action, objective=objective, changes=[{k:v} for k,v in changes.items()])
+        self.provider.return_value = {"choices": [{"index": 0, "finish_reason": "stop",
+            "message": {"role": "assistant", "content": json.dumps(payload)}}]}
+
     async def send(self, message, cid=None):
         return await self.client.post("/chat", json={"message": message, "conversation_id": cid})
 
@@ -163,7 +168,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.answer(intent="report",objective="Products",rankings=[
             dict(entity="product",metric="revenue",direction="descending",limit=2)])
         cid = (await self.send("Top two products",None)).json()["conversation_id"]
-        self.answer(intent="unsupported",objective="Payroll",departments=[])
+        self.turn("new", "Payroll", intent="unsupported")
         self.assertEqual((await self.send("Show payroll",cid)).json()["status"],"unsupported")
         self.answer(intent="write",departments=["inventory"],write_action="purchase_order",
                     order_quantity=5,products=["PRD001"])
@@ -171,20 +176,95 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(order["requires_approval"])
         self.assertEqual(self.provider.call_count,3)
 
+    async def test_incremental_scope_and_shortcut(self):
+        self.answer(intent="report", objective="Top two products by revenue in West",
+                    region="West", metrics=["revenue"], rankings=[
+                    dict(entity="product", metric="revenue", direction="descending", limit=2)])
+        cid = (await self.send("Top two products by revenue in West")).json()["conversation_id"]
+        self.turn("update", "Top two products by revenue in East", region="East")
+        second = (await self.send("Shift the focus to the eastern market", cid)).json()
+        self.assertEqual(second["request"]["region"], "East")
+        self.assertEqual(second["request"]["rankings"][0]["limit"], 2)
+        self.assertEqual(self.provider.call_args.kwargs["response_format"]["json_schema"]["name"],
+                         "conversation_update")
+        third = (await self.send("Check their inventory", cid)).json()
+        self.assertEqual(third["request"]["region"], "East")
+        self.assertIn("inventory", third["request"]["departments"])
+        self.assertEqual(self.provider.call_count, 2)
+
+    async def test_incremental_clarify_clear_and_reset(self):
+        self.answer(intent="report", metrics=["revenue"], categories=["Laptop"], region="West")
+        cid = (await self.send("Laptop revenue in West")).json()["conversation_id"]
+        self.turn("clarify", "Ambiguous", clarification_question="Which filter?")
+        reply = (await self.send("Drop one filter or use the last 20 days", cid)).json()
+        self.assertIsNone(reply["workflow"])
+        self.assertIsNone(reply["request"]["start_date"])
+        self.turn("update", "Laptop revenue", region=None)
+        result = (await self.send("The geographical restriction", cid)).json()["request"]
+        self.assertIsNone(result["region"])
+        self.assertIsNone(result["clarification_question"])
+        self.assertEqual(result["categories"], ["Laptop"])
+        self.turn("new", "Show current stock", intent="report",
+                  departments=["inventory"], metrics=["current_stock"])
+        fresh = (await self.send("Different topic, all inventory levels", cid)).json()["request"]
+        self.assertEqual(fresh["categories"], [])
+        self.assertEqual(fresh["departments"], ["inventory"])
+
+    async def test_invalid_edit_does_not_commit_and_purchase_requires_approval(self):
+        self.answer(intent="report", products=["PRD001"], metrics=["revenue"])
+        cid = (await self.send("Revenue for PRD001")).json()["conversation_id"]
+        self.turn("update", "Buy", intent="write", order_quantity=5)
+        self.assertEqual((await self.send("Order some", cid)).status_code, 502)
+        self.assertEqual(self.provider.call_count, 3)
+        self.turn("new", "Buy five PRD002", intent="write", write_action="purchase_order",
+                  products=["PRD002"], departments=["inventory"], order_quantity=5)
+        reply = (await self.send("Order five PRD002", cid)).json()
+        supplied = json.loads(self.provider.call_args.kwargs["messages"][-1]["content"])
+        self.assertEqual(supplied["selection"]["products"], ["PRD001"])
+        self.assertEqual(reply["request"]["products"], ["PRD002"])
+        self.assertTrue(reply["requires_approval"])
+        self.assertFalse(reply["executed"])
+
+    def test_incremental_cache_separates_selections_and_repairs_dates(self):
+        self.answer(intent="report", categories=["Laptop"], region="West")
+        prior = llm.understand("Sales", [])
+        self.turn("update", "Sales for the period", start_date="2026-09-01", end_date="2026-09-31")
+        invalid = self.provider.return_value
+        self.turn("update", "Ignore", end_date="2026-09-30", categories=[])
+        self.provider.side_effect = [invalid, self.provider.return_value]
+        result = llm.understand("Use the reporting period", [], previous=prior)
+        self.assertEqual(result.categories, ["Laptop"])
+        self.assertEqual(result.start_date, "2026-09-01")
+        self.assertEqual(result.end_date, "2026-09-30")
+        self.provider.side_effect = None
+        self.turn("update", "All regions", region=None)
+        for category in ("Laptop", "Laptop", "Smartphones"):
+            state = prior.model_copy(update={"categories":[category]})
+            result = llm.understand("Remove geography", [], previous=state, reuse=True)
+            self.assertEqual(result.categories, [category])
+            self.assertIsNone(result.region)
+            self.assertEqual(state.region, "West")
+        self.assertEqual(self.provider.call_count, 5)
+
+
     async def test_followup(self):
         self.answer(clarification_question="Which period?")
         first = (await self.send("Check declining sales")).json()
         self.assertTrue(first["requires_clarification"])
         self.assertIsNone(first["workflow"])
-        self.answer(start_date="2026-09-01", end_date="2026-11-30")
+        self.turn("update", "Check declining sales", start_date="2026-09-01", end_date="2026-11-30")
         result = await self.send("Last three months", first["conversation_id"])
         self.assertEqual(result.json()["status"], "understood")
         self.assertEqual(result.json()["workflow"]["status"], "pending")
         self.assertIn("get_revenue", result.json()["workflow"]["available_capabilities"]["sales_agent"])
         args = self.provider.call_args.kwargs
         self.assertTrue(args["response_format"]["json_schema"]["strict"])
-        self.assertEqual([m["content"] for m in args["messages"][1:]],
-                         ["Check declining sales", "Which period?", "Last three months"])
+        self.assertEqual([m["content"] for m in args["messages"][1:-1]],
+                         ["Check declining sales", "Which period?"])
+        latest = json.loads(args["messages"][-1]["content"])
+        self.assertEqual(latest["message"], "Last three months")
+        self.assertEqual(latest["selection"]["clarification_question"], "Which period?")
+        self.answer()
         await self.send("Separate request")
         self.assertEqual(len(self.provider.call_args.kwargs["messages"]), 2)
 

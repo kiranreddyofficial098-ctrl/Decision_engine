@@ -500,6 +500,24 @@ When an inventory comparison also requests product sales, objective normalizatio
 
 Scenario 14 returned OnePlus Nord CE4 with 2 units on hand against safety stock of 3, 52 units sold and INR 1,299,948 in delivered revenue from 2 October through 30 November 2026. The original omission did not recur on a fresh Hybrid replay. A regression fixture simulates missing Sales routing and checks that unrelated products are excluded. All 199 backend tests passed.
 
+### Before Phase 10 - structured conversation state and incremental updates
+
+The [chat service](backend/app/services/conversation_service.py) still tries the Python shortcuts first. For other turns following a validated read, [turns.py](backend/app/services/turns.py) projects the active business fields from the last request. The model sees that selection, the latest message and recent history. The active selection takes precedence over older wording. A new conversation, or a turn following a write or unsupported topic, uses the full interpretation contract.
+
+One interpretation call chooses an action and returns a revised objective with typed changes. No separate classifier is needed. For example, a change of sales region can leave the product ranking, reporting period and category untouched.
+
+```json
+{"action":"update","objective":"Show laptop revenue in East","changes":[{"region":"East"}]}
+```
+
+- `update` keeps omitted fields. A supplied list replaces the whole list. Use an empty list or a nullable field set to null to remove a restriction.
+- `clarify` preserves the selection and asks one question. No workflow starts until the ambiguity is resolved.
+- `new` starts with empty parameters. Write proposals must start fresh and remain subject to the existing approval checks.
+
+Python derives the editable schema from the same registered business fields used for initial requests. Model edits cannot set workflow steps, dependency flags or approvals. Python validates the merged request, derives operations again and starts a fresh workflow. Invalid edits use the existing two-attempt budget. A failed interpretation does not replace the session state. The Groq interpretation cache key includes the active selection. Sessions still expire after 30 minutes of inactivity or a backend restart.
+
+This preserves selection criteria rather than freezing previous result rows. Repeating a ranking against changed data can select different products. The model still decides whether unfamiliar wording continues the topic. [Chat tests](backend/tests/test_chat.py) cover a model edit followed by a shortcut, clarification, clearing a filter, topic changes, invalid updates, partial date repair, approval and cache isolation. A live synthetic regional edit preserved category and metric on both Groq and Ollama.
+
 ### Before Phase 10 - conversational selections and short follow-ups
 
 The chat service now retains a private copy of the most recent validated request alongside the existing six-turn history in the same provider-bound session. The [follow-up resolver](backend/app/services/followups.py) handles unambiguous edits to a selection, including a different region or calendar month, a child ranking within a selected parent, stock checks, supplier lookups and reorder advice. It uses the ranking contracts and the existing snapshot date resolver. These turns can skip the request interpretation call. The planner and workflow still run again and use fresh records.
