@@ -131,6 +131,8 @@ async def orchestrate(state, emit, planner=propose, *, test_agents=None):
     async def plan(current):
         emit("planning_started")
         proposal = await planner(current.business_request, candidates, emit=emit)
+        if proposal.operations != current.business_request.operations:
+            raise ValueError("The operation plan changed during planning")
         emit("plan_created")
         validate(proposal, agents, recommend)
         emit("plan_validated", plan=proposal)

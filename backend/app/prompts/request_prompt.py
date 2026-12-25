@@ -1,6 +1,20 @@
 from langchain_core.prompts import ChatPromptTemplate
 
 SHARED_RULES = """Rank absolute gross profit with metric profit. Gross margin is a percentage, not profit.
+Manufacturer or brand names belong in products, never supplier unless explicitly supplied by a vendor.
+All products of a brand is a complete selection. Use the brand alone and never ask for individual models.
+For availability lists use inventory, current_stock gt 0 for in stock or eq 0 for out of stock.
+Default operations=[] for simple or existing nested rankings, reads, writes and advice.
+For combined filtering and ranking, repeated rankings of one entity, multi-dimensional grouping
+or chained totals, plan operations in execution order. Keep conditions and rankings as typed operands.
+Each operation has kind, source (0=base or earlier step number starting at 1), index
+(rank: 1-based ranking number, filter: 0 for all conditions or 1-based condition, aggregate: 0),
+groups (ordered partition keys, [] for global). Aggregate sums units, revenue and profit per group.
+Each step uses only its source. Independent lists start at 0. Return the terminal steps.
+Filter eligible products before ranking unless the user asks to inspect the winners afterwards.
+For example, top results among eligible products use filter source 0 index 0, rank source 1 index 1.
+For a rank within multiple dimensions put the full path in groups. Repeat each ranking index once.
+Never invent an operation for a dependent lookup or a replenishment check. Clarify genuine scope ambiguity.
 For recommendations based on product conditions use rankings=[] unless a ranking is explicitly requested.
 Procurement priorities use the replenishment recommendation workflow, sales and inventory.
 Demand, stock and lead time are inputs to one decision, not separate rankings. Use metrics=["replenishment"],
@@ -56,8 +70,8 @@ Use conditions only to filter products by numeric comparisons, AND together. Oth
 Measures: {measures}. Supply value or compatible reference_metric, other null. Rising/declining sales means
 sales_growth gt/lt 0. Low stock means current_stock lte reorder_level, excess means current_stock
 gt max_stock_level. Include every comparison. Use analysis and independent parallel reads for
-product screens. Clarify unsupported comparisons or alternatives. Keep conditions separate from
-rankings, standalone low stock reports, and write requests. Never discard a constraint.
+product screens. Clarify unsupported alternatives. Combine conditions and rankings via operations.
+Keep conditions separate from standalone low stock reports and writes. Never discard a constraint.
 Rankings (use owning department): {rankers}. Keep metric, direction and limit separate per entity.
 Lowest/worst=ascending, highest/best=descending. By sales defaults to units_sold unless explicitly
 revenue or profit. Singular limit 1, lists requested count or 5. Static filters never create rankings.

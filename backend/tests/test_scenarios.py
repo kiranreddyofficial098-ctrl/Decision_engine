@@ -122,8 +122,11 @@ class Scenarios(unittest.IsolatedAsyncioTestCase):
                 values = self.totals(4 if key=="20.1" else 3,region=region)
                 for cat in cats:
                     pool = [pid for pid,v in p.items() if v["category"]==cat]
-                    for pid in top(values,2 if key=="20.1" else 1,pool,key=="16.1"):
-                        expected.add((region,cat,pid))
+                    if key=="16.1":
+                        minimum = min(values[pid] for pid in pool)
+                        expected.update((region,cat,pid) for pid in pool if values[pid]==minimum)
+                    else:
+                        expected.update((region,cat,pid) for pid in top(values,2 if key=="20.1" else 1,pool))
             self.assertEqual({(r["region"],r["category"],r["product_id"]) for r in winners},expected)
             if key!="16.1":
                 check_stock()

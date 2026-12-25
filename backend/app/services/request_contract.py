@@ -84,7 +84,10 @@ def normalize(data):
                 if key == "rankings" and isinstance(item.get("entity"), str):
                     if owner and item.get("metric") is None and owner[1].ranking.default_metric:
                         item["metric"] = owner[1].ranking.default_metric
-            clean[json.dumps(item, sort_keys=True)] = item
+            if data.get("operations") and key in ("conditions","rankings"):
+                clean[len(clean)] = item
+            else:
+                clean[json.dumps(item, sort_keys=True)] = item
         data[key] = list(clean.values())
     return data
 
@@ -172,6 +175,69 @@ def ground_delivery_report(message, data):
                     population="independent", requires_dependency_planning=False,
                     workflow_hint=None, clarification_question=None, products=[], categories=[],
                     filters=[], supplier=None, region=None, customer=None, start_date=None, end_date=None)
+
+
+def resolve_product_scope(message, data):
+    """Recover an explicit full brand selection when the model asks for a model name."""
+    question = data.get("clarification_question")
+    if not isinstance(question, str) or not re.search(r"\b(?:products?|models?|items?|skus?)\b", question, re.I):
+        return
+    if (re.search(r"\b(?:category|categories|location|region|warehouse|date|threshold|quantity|supplier|vendor|when|where)\b", question, re.I)
+            or any(data.get(k) for k in ("rankings","operations","filters","start_date","end_date","customer","region"))):
+        return
+    text = " ".join(message.split())
+    selection = re.search(
+        r"\ball\s+(?:(?:products|items|models|skus)\s+(?:manufactured by|made by|from|by)\s+"
+        r"(?P<maker>[\w&.-]+(?: [\w&.-]+){0,3}?)|(?P<brand>[\w&.-]+(?: [\w&.-]+){0,3}?)"
+        r"\s+(?:products|items|models|skus))\s+(?:(?:that|which) are |are )?(?:currently )?"
+        r"(?:in|out[ -]of|not[ -]in)[ -]stock[.?!]*$", text, re.I)
+    if not selection:
+        return
+    brand = selection["maker"] or selection["brand"]
+    if re.search(r"\b(?:and|or|except|excluding)\b", brand, re.I):
+        return
+    if data.get("supplier") and str(data["supplier"]).casefold() != brand.casefold():
+        return
+    data.update(products=[brand], supplier=None, objective=text, clarification_question=None)
+
+
+def ground_availability(message, data):
+    """Translate present availability into a comparison on actual units on hand."""
+    if (not isinstance(data, dict) or data.get("intent") not in ("analysis", "report")
+            or data.get("write_action")):
+        return
+    resolve_product_scope(message, data)
+    if data.get("clarification_question"):
+        return
+    supplier = data.get("supplier")
+    if (isinstance(supplier, str) and supplier and isinstance(data.get("products"), list)
+            and re.search(r"\b(?:manufactured by|made by|brand|manufacturer)\s+" + re.escape(supplier) + r"(?!\w)", message, re.I)
+            and not re.search(r"\b(?:supplier|vendor|supplied by)\b", message, re.I)):
+        if supplier not in data["products"]:
+            data["products"].append(supplier)
+        data["supplier"] = None
+    text = " ".join(message.lower().split())
+    if (data.get("operations") or data.get("rankings") or data.get("start_date")
+            or re.search(r"\b(?:will|were|was|if|whether|remain|stay|back|days?|weeks?|months?|or|orders?|run(?:ning)? out|risk|likely|forecast)\b", text)
+            or not re.search(r"\b(?:products?|items?|models?|skus?|list|show|find|which)\b", text)):
+        return
+    match = re.search(r"\b(out[ -]of|not[ -]in|in)[ -]stock\b", text)
+    if not match or re.search(r"\b(?:units?|pieces?) in stock\b", text):
+        return
+    conditions = data.setdefault("conditions", [])
+    if not isinstance(conditions, list) or not all(isinstance(c, dict) for c in conditions):
+        return
+    op = "gt" if match[1] == "in" else "eq"
+    stock = [c for c in conditions if c.get("metric") == "current_stock"]
+    if not stock:
+        conditions.append(dict(metric="current_stock", operator=op, value=0))
+    elif len(stock)==1 and stock[0].get("value")==0 and not re.search(r"\b0\b",text):
+        stock[0].update(operator=op)
+    if (len(conditions)==1 and not data.get("filters") and not data.get("customer")
+            and not re.search(r"\b(?:sales|sold|revenue|profit|prices?|cost|compare|supplier|lead time)\b", text)
+            and isinstance(data.get("departments"), list)
+            and all(d in ("inventory","sales") for d in data["departments"])):
+        data.update(departments=["inventory"], metrics=["current_stock"], workflow_hint=None)
 
 
 def ground_brand_report(message, data):
@@ -268,20 +334,22 @@ class RequestParser:
     def parse(self, content):
         try:
             data = normalize(json.loads(content))
+            ground_availability(self.message, data)
             resolve_month(self.message, data)
-            if (not self.has_history and isinstance(data, dict)
+            if (not self.has_history and isinstance(data, dict) and not data.get("operations")
                     and data.get("intent") in ("report", "analysis")):
                 ground_brand_report(self.message, data)
                 ground_delivery_report(self.message, data)
             ground_thresholds(self.message, data, registry.measures())
-            if isinstance(data, dict):
+            if isinstance(data, dict) and not data.get("operations"):
                 ground_supplier_lookup(self.message, data)
                 if not self.has_history:
                     ground_unranked_advice(self.message, data)
                     ground_ranked_advice(self.message, data)
                 ground_ranked_subset(self.message, data)
-            ground_extremes(self.message, data)
-            if not self.has_history:
+            if isinstance(data,dict) and not data.get("operations"):
+                ground_extremes(self.message, data)
+            if not self.has_history and isinstance(data,dict) and not data.get("operations"):
                 ground_entity_report(self.message, data)
         except json.JSONDecodeError:
             return BusinessRequest.model_validate_json(content)

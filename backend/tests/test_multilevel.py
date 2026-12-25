@@ -45,7 +45,9 @@ class MultiLevel(unittest.IsolatedAsyncioTestCase):
                           "product":("revenue",2,"category","category")})
         explicit = RequestParser(text + " Only include products below their reorder level.").parse(raw)
         self.assertTrue(explicit.conditions)
-        self.assertTrue(explicit.clarification_question)
+        self.assertFalse(explicit.clarification_question)
+        self.assertEqual([(s.kind,s.source) for s in explicit.operations],
+                         [("filter",0),("rank",1),("rank",2)])
 
     async def test_grouped_product_supplier_lookup(self):
         import json
@@ -72,6 +74,37 @@ class MultiLevel(unittest.IsolatedAsyncioTestCase):
         parsed = RequestParser(explicit).parse(json.dumps(data))
         self.assertTrue(parsed.ranking_for("supplier"))
         self.assertTrue(parsed.clarification_question)
+
+    @unittest.skipUnless(os.getenv("NEXORA_SNAPSHOT_TESTS") == "1", "Requires local snapshot")
+    async def test_profit_leaders_and_suppliers(self):
+        import json
+        from app.services.request_contract import RequestParser
+        from app.database.connection import get_database
+        text = "Find the three most profitable products and identify their suppliers."
+        data = screen().model_dump()
+        data.update(intent="report",objective=text,metrics=["profit"],rankings=[
+            dict(entity="product",metric="profit",direction="descending",limit=3)])
+        req = normalize_period(RequestParser(text).parse(json.dumps(data)),text)
+        state = initialize_workflow(uuid4(),text,req)
+        with patch("app.agents.selection.structured_model",side_effect=AssertionError), \
+             patch("app.agents.dependencies.structured_model",side_effect=AssertionError), \
+             patch("app.agents.insights.ask",side_effect=AssertionError):
+            result = await orchestrate(state,lambda *a,**kw:None)
+        self.assertEqual(result["status"],"completed",result["errors"])
+        db = get_database()
+        profit = Counter()
+        for order in db.orders.find({"status":"Delivered"}):
+            for item in order["items"]:
+                profit[item["product_id"]] += item["quantity"] * (
+                    item["unit_price"].to_decimal() - item["unit_cost"].to_decimal())
+        top = sorted(profit,key=lambda pid:(-profit[pid],pid))[:3]
+        suppliers = {s["_id"]:s["name"] for s in db.suppliers.find()}
+        expected = {p["_id"]:suppliers[p["supplier_id"]] for p in db.products.find({"_id":{"$in":top}})}
+        tables = list(result["task_results"].values())
+        ranked, = [t["rows"] for t in tables if t.get("ranking",{}).get("entity")=="product"]
+        self.assertEqual([r["product_id"] for r in ranked],top)
+        self.assertEqual({r["product_id"]:r["supplier"] for t in tables for r in t.get("rows",[])
+                          if r.get("supplier")},expected)
 
     async def test_paths(self):
         req = screen()
@@ -113,6 +146,18 @@ class MultiLevel(unittest.IsolatedAsyncioTestCase):
         paths = [dict(region="North", category="Audio"), dict(region="South", category="Laptops")]
         winners = rank_paths(rows, products, {}, rank, paths)
         self.assertEqual([(r["region"], r["product_id"]) for r in winners], [("North","P1"), ("South","P2")])
+
+    def test_nested_minimum_includes_ties_and_unsold_products(self):
+        from app.tools.sales_tools import rank_paths
+        rank = screen().ranking_for("product").model_copy(update={"direction":"ascending"})
+        products = {p:dict(name=p,category="Audio") for p in ("C","B","A")}
+        paths = [dict(region=r,category="Audio") for r in ("East","West")]
+        rows = [dict(product_id=p,region="East",category="Audio",units=n)
+                for p,n in [("B",2),("A",2),("C",3)]]
+        rows.append(dict(product_id="A",region="West",category="Audio",units=1))
+        result = rank_paths(rows,products,{},rank,paths)
+        self.assertEqual([(r["region"],r["product_id"],r["units"]) for r in result],
+                         [("East","A",2),("East","B",2),("West","B",0),("West","C",0)])
 
     def test_unsupported_stock_scope(self):
         self.assertIn("company-wide", screen(QUESTION.replace("sufficient inventory", "regional inventory")).clarification_question)

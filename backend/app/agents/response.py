@@ -84,7 +84,33 @@ def grouped_summary(findings):
     return lines
 
 
+def operation_lines(findings):
+    lines = []
+    for f in findings:
+        tab = f.report
+        if not tab or not tab.operation_step:
+            continue
+        entries = []
+        for row in tab.rows[:12]:
+            fields = list(tab.group_fields)
+            if tab.ranking:
+                fields += [tab.ranking.entity, {"units_sold":"units","selling_price":"price",
+                            "lead_time_days":"lead_days"}.get(tab.ranking.metric,tab.ranking.metric)]
+            else:
+                fields += ["product","units","revenue","profit"]
+            fact = {k:getattr(row,k) for k in fields if getattr(row,k) is not None}
+            entries.append(" · ".join(str(v) if k in ("product","category","region","brand","supplier","product_id")
+                                      else describe({k:v}) for k,v in fact.items()))
+        if len(tab.rows)>12:
+            entries.append(f"{len(tab.rows)-12} more in the results table")
+        lines.append(f"{tab.scope} — " + ("; ".join(entries) or "No matching records") + ".")
+    return lines
+
+
 def summarize(analysis):
+    operations = operation_lines(analysis.findings)
+    if operations:
+        return " ".join(operations + [f"Sales period {analysis.period}."])
     grouped_lines = grouped_summary(analysis.findings)
     if grouped_lines:
         return " ".join([*grouped_lines, *analysis.limitations, f"Sales period {analysis.period}."])
@@ -235,6 +261,9 @@ def summarize(analysis):
 
 def supporting_summary(decision):
     findings = decision.supporting_results
+    operations = operation_lines(findings)
+    if operations:
+        return operations + [f"Sales period {decision.period}."]
     grouped_lines = grouped_summary(findings)
     if grouped_lines:
         return [*grouped_lines, f"Sales period {decision.period}."]

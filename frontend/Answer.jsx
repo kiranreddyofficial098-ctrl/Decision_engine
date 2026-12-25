@@ -2,6 +2,15 @@ import React,{useState} from 'react'
 import {actionLabel,answerData,periodLabel,rankingRows,show,title} from './answers.mjs'
 import './answer.css'
 
+function operationRows(report){
+  const rank=report.ranking
+  const metric={units_sold:'units',selling_price:'price',lead_time_days:'lead_days'}[rank?.metric]||rank?.metric
+  return report.rows.map(row=>{
+    const keys=new Set([...(report.group_fields||[]),rank?.entity,metric,'product','units','revenue','profit',...Object.keys(row)])
+    return Object.fromEntries([...keys].filter(k=>k&&row[k]!=null&&!(k==='product_id'&&row.product)).map(k=>[k,row[k]]))
+  })
+}
+
 function Grid({caption,rows,limit=10,scope}){
   const [expanded,setExpanded]=useState(false)
   const [search,setSearch]=useState('')
@@ -111,6 +120,7 @@ export default function Answer({run}){
       if(!rank&&t.capability==='get_supplier_details'&&ranked.some(r=>r.ranking.entity==='product'))return null
       const caption=rank?`${rank.direction==='ascending'?'Lowest':'Top'} ${rank.limit} · ${title(rank.entity)} by ${title(rank.metric).toLowerCase()}${rank.per?' per '+rank.per:''}`:
         reports.length===1?`${t.rows.length} ${t.rows.length===1?'record':'records'}`:title(t.capability)
+      if(t.operation_step)return <Grid key={i} caption={t.scope} rows={operationRows(t)}/>
       const rows=rank?rankingRows(t,suppliers,products):t.rows.map(({product_id,...r})=>prioritize(r.product?r:{...r,product_id}))
       return <Grid key={i} caption={caption} rows={rows} scope={!rank?t.scope:null} limit={rank?.per?20:10}/>
     })}

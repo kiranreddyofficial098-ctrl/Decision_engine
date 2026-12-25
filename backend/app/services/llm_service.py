@@ -1,5 +1,7 @@
 from contextlib import contextmanager
 from functools import lru_cache
+from hashlib import sha256
+import json
 from datetime import timedelta
 import re
 
@@ -10,7 +12,8 @@ from langchain_groq import ChatGroq
 from app.core import config
 from app.services.request_contract import RequestParser, constrain
 from app.services.rate_limit import Cooldown, quota
-from app.services import providers, interpretations
+from app.services import providers, interpretations, request_contract, thresholds
+from app.agents import semantics, workflows, ranking
 from app.services.diagnostics import InvalidChoice, Operation
 from app.agents.objective import normalize_objective
 from app.agents.workflows import descriptions
@@ -62,16 +65,62 @@ def structured_model(schema, name):
     return model.bind(response_format=response_format)
 
 
-def build_chain():
-    return _chain(providers.active.get())
+def _bindings():
+    filters = {dept: sorted(names) for dept in registry.departments if (names := registry.filters([dept]))}
+    return dict(
+        departments=registry.describe(), start=START.isoformat(), end=END.isoformat(),
+        workflows=descriptions(), rankers=registry.ranking_help(),
+        extra_filters=str(filters) if filters else "none; omit filters",
+        measures=", ".join(f"{k} ({m.unit})" for k, m in sorted(registry.measures().items())),
+    )
+
+
+def _template(provider):
+    return LOCAL_PROMPT if provider == "ollama" else REQUEST_PROMPT
+
+
+def _version():
+    """Version the active interpretation contract, excluding credentials and conversation data."""
+    provider = providers.active.get()
+    shape = BusinessRequest.model_json_schema()
+    constrain(shape)
+    # Include the contracts behind the short department descriptions. Many tools
+    # share a schema, so serialize each distinct input/output type only once.
+    schemas = {}
+    agents = []
+    for agent in registry.discover(registry.departments):
+        tools = []
+        for cap in agent.capabilities:
+            fields = cap.model_dump(mode="json", exclude={"input_schema","output_schema","handler","summarize"})
+            for name in ("input_schema","output_schema"):
+                schema = getattr(cap, name)
+                if schema not in schemas:
+                    schemas[schema] = schema.model_json_schema()
+                fields[name] = schema.__module__ + "." + schema.__qualname__
+            tools.append((fields, id(cap.handler), id(cap.summarize)))
+        agents.append((agent.name, agent.department, id(agent.refine_selection), tools))
+    # Callable identities are process-local, just like both caches. Reloading
+    # Python starts with empty caches. Mutable policy tables are checked by value.
+    rules = (
+        request_contract.ALIASES, request_contract.SYMBOLS, thresholds.WORDS, thresholds.SCALE,
+        semantics.SUPPLY_PATTERN, semantics.MEASURE_TERMS, semantics.STOCK_SUBSETS,
+        ranking.WORDS, ranking.LOW, ranking.NUMBERS,
+        [(r.name, r.intents, sorted(r.metrics), r.tools, r.edges, r.methods,
+          r.monthly, r.ranking, id(r.eligible)) for r in workflows.REGISTRY],
+        id(RequestParser.parse), id(normalize_objective), id(normalize_period),
+    )
+    state = (provider, providers.model_name(), repr(_template(provider).messages),
+             _bindings(), shape, agents, list(schemas.values()), rules)
+    return sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def build_chain(version=None):
+    return _chain(providers.active.get(), version or _version())
 
 
 @lru_cache(maxsize=2)
-def _chain(provider):
-    filters = {dept: sorted(names) for dept in registry.departments if (names := registry.filters([dept]))}
-    template = LOCAL_PROMPT if provider == "ollama" else REQUEST_PROMPT
-    prompt = template.partial(workflows=descriptions(), rankers=registry.ranking_help(), extra_filters=str(filters) if filters else "none; omit filters",
-                                    measures=", ".join(f"{k} ({m.unit})" for k, m in registry.measures().items()))
+def _chain(provider, version):
+    prompt = _template(provider).partial(**_bindings())
     return prompt | structured_model(BusinessRequest, "business_request")
 
 
@@ -110,13 +159,24 @@ def feedback(content, error):
     return [("assistant", content), ("human", f"Validation failed. Correct the previous JSON only. {error}")]
 
 
+def completion_limit_reached(exc):
+    """Groq sometimes supplies a status message in place of generated JSON."""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    error = body.get("error", body)
+    if not isinstance(error, dict) or error.get("code") != "json_validate_failed":
+        return False
+    failed = error.get("failed_generation")
+    return isinstance(failed, str) and bool(re.match(
+        r"^\s*max(?:imum)?[ _]completion[ _]tokens\s+(?:reached|exceeded)\b", failed, re.I))
+
+
 def rejected_output(exc):
     body = exc.body if isinstance(exc.body, dict) else {}
     error = body.get("error", body)
     if not isinstance(error, dict) or error.get("code") not in {"json_validate_failed", "tool_use_failed"}:
         return None
     failed = error.get("failed_generation")
-    if isinstance(failed, str) and failed:
+    if isinstance(failed, str) and failed.strip() and not completion_limit_reached(exc):
         return feedback(failed[:4000], str(error.get("message", "Follow the JSON schema."))[:500])
     return [("human", "The previous result failed schema validation. Return only valid JSON matching the schema.")]
 
@@ -130,12 +190,18 @@ def model_attempt(operation, attempt, inputs, parser=None, max_attempts=2):
             try:
                 yield record
             except groq.BadRequestError as exc:
+                if completion_limit_reached(exc):
+                    record["generation_failure"] = "completion_limit"
                 if attempt < max_attempts:
                     correction = rejected_output(exc)
+                    if (parser and correction and correction[0][0] == "human"
+                            and providers.active.get() == "groq"
+                            and config.GROQ_MODEL in {"openai/gpt-oss-20b","openai/gpt-oss-120b"}):
+                        record["retry_strategy"] = "low_reasoning"
                     if parser and correction and correction[0][0] == "assistant":
                         try:
                             parser.parse(correction[0][1])
-                        except ValidationError:
+                        except (ValidationError, InvalidChoice):
                             if parser.hint:
                                 correction[-1] = ("human", correction[-1][1] + " " + parser.hint)
                 record["retry"] = bool(correction)
@@ -150,7 +216,11 @@ def model_attempt(operation, attempt, inputs, parser=None, max_attempts=2):
     except (groq.BadRequestError, ValidationError, InvalidChoice):
         if not correction:
             raise
-        inputs["correction"] = correction
+        if record.get("retry_strategy") == "low_reasoning":
+            # No candidate exists to correct. Keep the original prompt and strict schema.
+            inputs["retry_low_reasoning"] = True
+        else:
+            inputs["correction"] = correction
 
 
 async def validated_call(chain, inputs, parse, emit=None, *, operation="structured_call"):
@@ -174,22 +244,26 @@ def understand(message, history, *, max_attempts=2, reuse=False):
         raise ProviderFailure(503, "Configure GROQ_API_KEY in .env and restart Nexora.")
     try:
         call = Operation("business_request")
+        version = _version()
         identity = None
         if providers.active.get() == "groq":
             if reuse:
-                identity = interpretations.key(providers.mode.get(), providers.model_name(), message, history)
+                identity = interpretations.key(providers.mode.get(), providers.model_name(), message, history, version)
             cached = interpretations.lookup(identity) if identity is not None else None
             if cached is not None:
                 with call.attempt(0) as record:
                     record.update(stage="cache", cache_hit=True)
                     return cached
             history = interpretations.recent(history)
-        inputs = dict(message=message, history=history, departments=registry.describe(), start=START, end=END)
+        inputs = dict(message=message, history=history)
         parser = RequestParser(message, history)
         for attempt in range(1, max_attempts + 1):
             with model_attempt(call, attempt, inputs, parser, max_attempts) as record:
                 with providers.allowance(quota):
-                    chain = build_chain()
+                    chain = build_chain(version)
+                    if inputs.pop("retry_low_reasoning", False):
+                        record["reasoning_effort"] = "low"
+                        chain = chain.first | chain.last.bind(reasoning_effort="low")
                     record["provider_called"] = True
                     result = chain.invoke(inputs)
                 record.update(response=result, stage="validation")

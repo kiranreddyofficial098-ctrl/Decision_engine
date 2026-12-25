@@ -117,7 +117,9 @@ class Reliability(IsolatedAsyncioTestCase):
             self.assertEqual(rank.input_mapping["products"].source_field, "product_ids")
             extra = dict(metric="revenue", operator="gt", value=100)
             mixed = RequestParser(message).parse(output(**data, conditions=[condition, extra]).content)
-            self.assertTrue(mixed.clarification_question)
+            self.assertFalse(mixed.clarification_question)
+            self.assertEqual(len(mixed.conditions), 2)
+            self.assertEqual([(s.kind,s.source) for s in mixed.operations],[("filter",0),("rank",1)])
 
     def test_rank_aliases_pass_provider_and_normalize(self):
         shape = BusinessRequest.model_json_schema()

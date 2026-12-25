@@ -7,7 +7,7 @@ from app.agents.semantics import SUPPLY_PATTERN, trend_filter, supplier_lookup, 
 
 
 def normalize_objective(request, message):
-    if request.intent not in {"analysis", "report", "recommendation"} or request.clarification_question:
+    if request.operations or request.intent not in {"analysis", "report", "recommendation"} or request.clarification_question:
         return
     text = request.objective.lower()
     if (extreme_dimension(text) and not request.rankings and not request.conditions

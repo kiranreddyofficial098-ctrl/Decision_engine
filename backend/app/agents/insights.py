@@ -91,8 +91,8 @@ async def analyze(request, payload, emit):
         subset = sorted(analysis.findings, key=lambda f: (
             {"high": 0, "medium": 1, "normal": 2}[f.severity], not f.calculation))[:12]
         evidence = {f.finding_id: f.evidence for f in subset}
-        context = {"objective": request.objective, "period": analysis.period,
-                   "findings": {f.finding_id: briefing(f) for f in subset}}
+        context = {"period": analysis.period, "findings": {f.finding_id: briefing(f) for f in subset},
+                   "objective": request.objective}
         try:
             insights, rejected = await ask(Highlights, "interpret_findings", RULE, context,
                                            lambda content: parse_insights(content, evidence), emit)
@@ -193,7 +193,7 @@ async def decide(request, payload, emit):
             ordered[:len(pool)] = await ask(Picks, "prioritize_actions",
                 "Compare shortage urgency, declining demand and carrying risk against the objective. "
                 "Order all candidate IDs by urgency within priority. Never invent actions.",
-                (request.objective, data), parse, emit)
+                {"candidates": data, "objective": request.objective}, parse, emit)
             basis = f"Business rules and AI prioritization of {len(pool)} options"
         except (ValidationError, InvalidChoice):
             return Decision(recommendations=[], basis="Validation failed",
@@ -223,6 +223,9 @@ def register_shared(agents, request, emit):
                 for cap in agent.capabilities if cap.summarize}
 
     async def analysis(payload):
+        if request.operations:
+            from app.agents.operations import evaluate
+            return evaluate(request, payload, emit)
         custom = {tid: adapters[name] for tid, name in payload.tools.items() if name in adapters}
         if not custom:
             return await analyze(request, payload, emit)

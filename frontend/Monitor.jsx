@@ -67,6 +67,12 @@ export default function Monitor({snapshot,workflow,close,message}){
       {pending.map(({proposal:p})=><p key={p.id}>{p.product} × {p.quantity} · {p.supplier}</p>)}
       <p>Open Reviews in the header to approve or reject.</p></div>}
     {run.status==='cancelled'&&<p>Workflow cancelled. No further tasks will start.</p>}
+    {!!run.plan?.operations?.length&&<div className="agent"><strong>Calculation order</strong>
+      {run.plan.operations.map((op,i)=>{
+        const latest=events.filter(e=>e.task_id==='O'+(i+1)).at(-1)
+        return <p key={i}>{i+1}. {label(op.kind)}{op.index?' #'+op.index:''} · {op.source?'from step '+op.source:'from source data'}
+          {op.groups.length?' · by '+op.groups.join(' / '):''} · {latest?label(latest.event.replace('operation_','')):'queued'}</p>
+      })}</div>}
     {run.final_response&&run.status!=='failed'&&<div className="outcome"><strong>{waiting?'Awaiting review':'Outcome'}</strong><p>{run.final_response}</p></div>}
     {!!events.length&&<>
       <div className="switcher">{['Agents','Activity'].map(name=>

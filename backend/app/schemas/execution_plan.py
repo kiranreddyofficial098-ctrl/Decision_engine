@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.research import Query
+from app.schemas.operations import OperationStep
 
 
 class InputMapping(BaseModel):
@@ -23,6 +24,7 @@ class Task(BaseModel):
 class ExecutionPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tasks: list[Task]
+    operations: list[OperationStep] = Field(default_factory=list)
     template: str | None = None
     description: str = "Dynamic plan"
     methods: tuple[str, ...] = ()

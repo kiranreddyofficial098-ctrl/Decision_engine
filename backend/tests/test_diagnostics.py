@@ -52,11 +52,52 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
         first, second = self.records
         self.assertEqual(first["source"], "python")
         self.assertEqual(first["issues"][0]["field"], "intent")
-        self.assertEqual(first["tokens"], {"input":42, "output":9, "total":51})
+        self.assertEqual(first["tokens"], {"input":42, "output":9, "total":51,
+                                           "cached_input":None, "rate_limit_tokens":None})
         self.assertEqual(first["trace_id"], response.headers["X-Trace-ID"])
         self.assertEqual(first["call_id"], second["call_id"])
         self.assertTrue(first["retry"])
         self.assertEqual((second["attempt"], second["outcome"]), (2, "success"))
+
+    async def test_groq_cache_counts_and_prompt_order(self):
+        hit, miss = self.answer(), self.answer()
+        hit["usage"]["prompt_tokens_details"] = {"cached_tokens":32}
+        miss["usage"]["prompt_tokens_details"] = {"cached_tokens":0}
+        self.provider.side_effect = [hit, miss]
+        llm.understand("private first", [])
+        llm.understand("private second", [("human","private history")])
+        first, second = [c.kwargs["messages"] for c in self.provider.call_args_list]
+        self.assertEqual(first[0],second[0])
+        self.assertEqual(first[0]["role"],"system")
+        self.assertNotIn("private",first[0]["content"])
+        self.assertEqual(second[-1]["content"],"private second")
+        self.assertEqual([(r["tokens"]["cached_input"],r["tokens"]["rate_limit_tokens"])
+                          for r in self.records], [(32,19),(0,51)])
+
+    def test_usage_fallback_and_provider_isolation(self):
+        response = SimpleNamespace(usage_metadata={"input_tokens":30,"output_tokens":5},
+            response_metadata={"token_usage":{"prompt_tokens_details":{"cached_tokens":21}}})
+        self.assertEqual(diag.tokens(response)["rate_limit_tokens"],14)
+        self.assertNotIn("rate_limit_tokens",diag.tokens(response,"ollama"))
+        response.response_metadata = {}
+        for bad in (True,-1,31,"private"):
+            response.usage_metadata["input_token_details"] = {"cache_read":bad}
+            self.assertIsNone(diag.tokens(response)["rate_limit_tokens"])
+
+    def test_local_reuse_does_not_consume_quota(self):
+        with diag.Operation("business_request").attempt(0) as record:
+            record.update(stage="cache",cache_hit=True)
+        self.assertEqual(self.records[-1]["tokens"]["rate_limit_tokens"],0)
+
+    def test_cache_summary_separates_unknown_and_local_calls(self):
+        from scripts.cache_usage import summarize
+        call = dict(provider="groq", provider_called=True)
+        rows = [dict(call,tokens=dict(cached_input=20,rate_limit_tokens=12)),
+                dict(call,tokens=dict(cached_input=0,rate_limit_tokens=32)),
+                dict(call,tokens=dict(total=51)), dict(call,provider="ollama"),
+                dict(call,provider_called=False,cache_hit=True)]
+        stats = summarize(map(json.dumps,rows))
+        self.assertEqual(dict(stats), dict(measured=2,hits=1,cached=20,charged=44,unknown=1,local_reuse=1))
 
     async def test_model_rule_and_provider_rejection(self):
         self.provider.side_effect = [self.answer(departments=["private"]),

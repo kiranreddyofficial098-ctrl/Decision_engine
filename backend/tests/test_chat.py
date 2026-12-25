@@ -64,6 +64,40 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         await self.send(data["message"])
         self.assertEqual(self.provider.call_count, 2)
 
+    def test_prompt_change_refreshes_both_caches(self):
+        self.answer(intent="report", metrics=["revenue"])
+        first = llm.build_chain()
+        llm.understand("Sales", [], reuse=True)
+        revised = llm.REQUEST_PROMPT + [("system", "Updated interpretation policy")]
+        with patch.object(llm, "REQUEST_PROMPT", revised):
+            self.assertIsNot(first, llm.build_chain())
+            self.answer(intent="report", metrics=["units_sold"])
+            for _ in range(2):
+                self.assertEqual(llm.understand("Sales", [], reuse=True).metrics, ["units_sold"])
+            self.assertEqual(self.provider.call_count, 2)
+            self.assertEqual(self.provider.call_args.kwargs["messages"][-1]["content"],
+                             "Updated interpretation policy")
+
+    def test_policy_schema_and_capability_changes_invalidate(self):
+        self.answer(intent="report", metrics=["revenue"])
+        llm.understand("Sales", [], reuse=True)
+        agent = llm.registry.discover(["sales"])[0]
+        replacement = agent.capabilities[0].model_copy(update={"description":"Updated capability"})
+        changed = agent.model_copy(update={"capabilities": (replacement, *agent.capabilities[1:])})
+        schema = llm.BusinessRequest.model_json_schema()
+        schema["properties"]["objective"]["description"] = "New business constraint"
+        changes = [
+            patch.dict(llm.thresholds.SCALE, {"dozen":13}),
+            patch.object(llm.BusinessRequest, "model_json_schema", side_effect=lambda: json.loads(json.dumps(schema))),
+            patch.dict(llm.registry._agents, {agent.name:changed}),
+            patch.object(llm.registry, "describe", return_value="Updated departments"),
+        ]
+        for count, change in enumerate(changes, 2):
+            with change:
+                for _ in range(2):
+                    llm.understand("Sales", [], reuse=True)
+                self.assertEqual(self.provider.call_count, count)
+
     async def test_cache_expiry_history_and_write_exclusion(self):
         self.answer(intent="report", metrics=["revenue"])
         with patch.object(interpretations, "monotonic", return_value=1):
@@ -147,6 +181,45 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.send("Check sales")).status_code, 200)
         self.assertEqual(self.provider.call_count, 2)
         self.assertIn("broken", self.provider.call_args.kwargs["messages"][-2]["content"])
+
+    def test_empty_provider_generation_changes_only_retry_effort(self):
+        self.answer(intent="report",metrics=["revenue"])
+        error = groq.BadRequestError("invalid JSON", response=httpx.Response(
+            400,request=httpx.Request("POST","https://example.com")),
+            body={"error":{"code":"json_validate_failed","failed_generation":""}})
+        self.provider.side_effect = [error,self.provider.return_value,self.provider.return_value]
+        with patch.object(llm.config,"GROQ_MODEL","openai/gpt-oss-20b"):
+            llm.understand("Show revenue",[])
+            llm.understand("Show sales",[])
+        first, retry, fresh = [c.kwargs for c in self.provider.call_args_list]
+        self.assertEqual(first["messages"],retry["messages"])
+        self.assertEqual(first["response_format"],retry["response_format"])
+        self.assertTrue(retry["response_format"]["json_schema"]["strict"])
+        self.assertEqual(retry["reasoning_effort"],"low")
+        self.assertEqual(first.get("reasoning_effort"),fresh.get("reasoning_effort"))
+        self.assertNotEqual(first.get("reasoning_effort"),"low")
+
+    def test_completion_limit_is_not_a_candidate_for_correction(self):
+        question = ("Find the two most profitable categories in each region and identify "
+                    "the lowest-selling product within each of them.")
+        self.answer(intent="report", objective=question, metrics=["profit","units_sold"], rankings=[
+            dict(entity="category",metric="profit",direction="descending",limit=2,per="region"),
+            dict(entity="product",metric="units_sold",direction="ascending",limit=1,
+                 within="category",per="category")])
+        error = groq.BadRequestError("invalid JSON",response=httpx.Response(
+            400,request=httpx.Request("POST","https://example.com")),body={
+                "code":"json_validate_failed",
+                "failed_generation":"max completion tokens reached before generating a valid document"})
+        self.provider.side_effect = [error,self.provider.return_value]
+        with providers.using("hybrid"), patch.object(llm.config,"GROQ_MODEL","openai/gpt-oss-20b"):
+            req = llm.understand(question,[])
+        first, retry = [c.kwargs for c in self.provider.call_args_list]
+        self.assertEqual(first["messages"],retry["messages"])
+        self.assertEqual(retry["reasoning_effort"],"low")
+        self.assertEqual(first["response_format"],retry["response_format"])
+        self.assertIsNone(req.clarification_question)
+        self.assertEqual(req.ranking_for("product").within,"category")
+        self.assertTrue(req.ranking_for("product").ascending)
 
     async def test_repeated_schema_error_is_specific_and_private(self):
         self.provider.side_effect = groq.BadRequestError("private", response=httpx.Response(

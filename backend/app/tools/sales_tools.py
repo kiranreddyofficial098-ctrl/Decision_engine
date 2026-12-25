@@ -12,7 +12,7 @@ RANKINGS = {entity: RankingContract(entity=entity, groups=GROUPS.get(entity, ())
                                        ("region", "region", 500))}
 
 
-def rank_sales(rows, catalogue, people, rank):
+def rank_sales(rows, catalogue, people, rank, *, include_ties=False):
     contract = RANKINGS[rank.entity]
     if rank.ascending:
         sold = {r[contract.identity] for r in rows}
@@ -23,7 +23,12 @@ def rank_sales(rows, catalogue, people, rank):
             records = catalogue if rank.entity == "category" else people
             missing = [{contract.identity: name} for name in {p[contract.identity] for p in records.values()} - sold]
         rows = rows + [dict(**item, units=0, revenue=0, cost=0, profit=0) for item in missing]
-    return contract.sort(rows, rank)
+    winners = contract.sort(rows, rank)
+    if include_ties and winners and rank.limit == 1:
+        column = contract.metrics[rank.metric]
+        return sorted((r for r in rows if r[column] == winners[0][column]),
+                      key=lambda r: r[contract.identity])
+    return winners
 
 
 def grouped_sales(rows, catalogue, buyers, rank):
@@ -56,19 +61,13 @@ def rank_paths(rows, catalogue, buyers, rank, paths):
         if key in buckets:
             buckets[key].append(row)
     result = []
-    contract = RANKINGS[rank.entity]
-    column = contract.metrics[rank.metric]
     for key, members in buckets.items():
         scope = dict(zip(fields, key))
         items = {pid: item for pid, item in catalogue.items()
                  if all(item[k] == value for k, value in scope.items() if k in item)}
         eligible = {cid: customer for cid, customer in buyers.items()
                     if all(customer[k] == value for k, value in scope.items() if k in customer)}
-        winners = rank_sales(members, items, eligible, rank)
-        if winners and rank.limit == 1 and not rank.ascending:
-            # Include co-leaders, in stable identity order.
-            winners = sorted((r for r in members if r[column] == winners[0][column]),
-                             key=lambda r: r[contract.identity])
+        winners = rank_sales(members, items, eligible, rank, include_ties=True)
         result.extend({**row, **scope} for row in winners)
     return result
 
@@ -105,7 +104,7 @@ def sales(q, group):
         {"$match": {"items.product_id": {"$in": list(catalogue)}}},
     ]
     fields = tuple(q.group_paths[0]) if q.group_paths else ((q.ranking.per,) if q.ranking and q.ranking.per else ())
-    if "region" in fields:
+    if "region" in fields or q.by_region:
         pipeline.extend([
             {"$lookup": {"from": "customers", "localField": "customer_id",
                          "foreignField": "_id", "as": "buyer"}},

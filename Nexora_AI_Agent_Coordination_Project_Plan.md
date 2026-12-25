@@ -500,6 +500,56 @@ When an inventory comparison also requests product sales, objective normalizatio
 
 Scenario 14 returned OnePlus Nord CE4 with 2 units on hand against safety stock of 3, 52 units sold and INR 1,299,948 in delivered revenue from 2 October through 30 November 2026. The original omission did not recur on a fresh Hybrid replay. A regression fixture simulates missing Sales routing and checks that unrelated products are excluded. All 199 backend tests passed.
 
+### Before Phase 10 - completion limits and nested ranking ties
+
+Groq can return a completion-limit status string in the failed generation field. Nexora logs `generation_failure=completion_limit` and treats this as a missing candidate. For supported GPT-OSS request interpretation, the existing second attempt uses low reasoning effort with the original prompt and strict schema. Correctable drafts retain validation feedback. A rate limit may still block a retry.
+
+A nested sales ranking requesting one lowest result now includes every tied minimum in its own group, including eligible products with zero delivered units. This follows the existing rule for tied maxima. The regional profit and lowest-volume check returned eight region/category groups and ten product rows, verified independently against delivered orders.
+
+### Before Phase 10 - recovery from empty Groq structured responses
+
+When Groq rejects structured request interpretation without returning a candidate, the second attempt for GPT-OSS 20B and 120B uses low reasoning effort with the same messages and strict schema. This setting applies to that retry only. If a candidate is available, the existing validation feedback path remains active. The limit stays at two attempts. Diagnostics include the retry strategy and effort. A provider rate limit can still interrupt recovery.
+
+The live GPT-OSS 20B replay recovered a three-product profit ranking on attempt two. A separate offline workflow test compares the ranking and supplier links to delivered order line profits and primary suppliers in the local snapshot. No database evidence was required for the live interpretation check.
+
+### Before Phase 10 - automatic interpretation cache invalidation
+
+Before lookup, Nexora computes a process-local configuration fingerprint. It covers the active model and request template, snapshot dates, prompt bindings, constrained BusinessRequest schema, registered department capabilities and their input/output schemas, workflow definitions and interpretation rules such as threshold scales, metric aliases and stock comparisons. Both the LangChain request chain and saved interpretations use that fingerprint. Groq and Hybrid still keep separate interpretation keys. Ollama uses the versioned chain without saving interpretations.
+
+An active configuration change makes old entries ineligible for the new configuration. The next matching question generates a fresh interpretation. Identical configurations can reuse entries within the existing five-minute lifetime and 128-entry limit. The fingerprint adds no provider calls or prompt tokens. Product records, stock levels and credentials are outside the fingerprint. Read tools still query current records on every workflow.
+
+This check operates on loaded configuration. Edited Python files and startup registrations must still be loaded by Uvicorn auto-reload or a backend restart. Reloading the process clears in-memory caches. Groq manages its own prefix cache independently. Tests in `backend/tests/test_chat.py` change prompt text, business rules, schema metadata and agent definitions between identical questions and check that only the first request after each change invokes the mocked provider.
+
+### Before Phase 10 - Groq prompt caching and usage accounting
+
+The cached LangChain request template binds the department catalog, registered workflow descriptions, ranking rules, measures and snapshot dates together. Each invocation appends the conversation history, latest message and any corrective feedback. Tool selection places shared rules before department details and sorted tool definitions. Dependency and analysis prompts place reusable task definitions or evidence before the changing objective. No warm-up calls are made.
+
+Groq automatically handles exact prefix reuse on supported models. A matching prefix does not guarantee a hit. Keep volatile timestamps, trace IDs and user-specific details out of static instructions.
+
+Each Groq attempt in `backend/logs/groq.jsonl` retains the original token counts. The new `tokens.cached_input` comes from LangChain cache reads or raw Groq usage details. A reported zero means a measured miss. When both counts are available, `tokens.rate_limit_tokens` equals total tokens minus cached input, including completion tokens. Missing or invalid cache details leave the deduction unknown. No provider call means zero usage. Local interpretation reuse skips Groq entirely and Ollama calls are excluded. No prompts, evidence or response text are added to the diagnostics.
+
+From the backend directory, run `.\.venv\Scripts\python.exe scripts\cache_usage.py` to summarize the current log file. It counts retries separately and reports unmeasured calls separately from confirmed hits and misses. The totals cover the current file only, not a rolling account quota. Historical logs without cache fields cannot establish past savings. Prompt caching does not reduce the request count for a provider call.
+
+Regression coverage uses simulated provider metadata for hits, misses, missing details, invalid counters, local reuse and provider isolation. The snapshot regression suite also checks that future stockout risk stays separate from present availability.
+
+### Before Phase 10 - product availability
+
+Explicit all-product availability requests for a named brand resolve redundant model-selection questions before the clarification gate. The regression suite includes a provider response that omits the brand filter and asks which products to include.
+
+For current availability listings, manufacturer names map to catalog brands. Explicit vendor names remain supplier filters. In stock means positive on-hand units, and out of stock means zero. Incoming deliveries do not count. The offline regression in `backend/tests/test_availability.py` compares the workflow's products and quantities against local inventory with a simulated model response.
+
+### Before Phase 10 - operation-based planning
+
+The request model can now express a calculation as a sequence of filters, rankings and grouped totals. The existing understanding call returns these operations alongside typed conditions and rankings. Simple reads and existing nested ranking workflows keep their established paths. When a model omits operations for mixed comparisons and rankings or repeated ranking entities, Python can infer common sequences from the operands and ordering cues. Ambiguous requests may still need clarification.
+
+- Each step reads source 0 (the base records) or one earlier step using its one-based position. Two steps can read the same source for independent lists. A later step can narrow or regroup a previous selection. The dashboard displays each terminal result and the monitor shows calculation progress.
+- A rank refers to a one-based ranking index. Filter index 0 applies all conditions together, and a positive index selects one condition. Aggregate index 0 sums units, revenue, cost and gross profit. Margins use total profit divided by total revenue. Grouping can use region, category, brand, supplier and product. Ranking options come from registered ranking contracts.
+- Filtering before a top-five ranking selects five eligible records when available. Filtering afterwards checks only those five winners and never fills vacancies. Grouped calculations retain contributing records so subsequent totals count each selected sale once.
+- The LangGraph planner selects read tools, dispatches independent reads concurrently and passes validated tables to the analysis agent. Python evaluates the operations without a separate planning call or model-generated executable code. Replenishment uses the existing calculation for selected products. Operations cannot execute writes or bypass admin review.
+- Scope is currently Sales and Inventory with standard filters and product-linked records. Regional calculations use observed sales. Product stock is company-wide. New departments need compatible data adapters. Each operation has one source. Arbitrary joins and unions are outside this contract. Plans are bounded at 12 steps and tables at 600 rows. Missing references, invalid metrics, partial tables and inventory comparisons on non-product totals are rejected.
+
+Verification covers ordering, empty selections, independent and chained rankings, multiple grouping dimensions, stock comparisons, invalid references, live events and dashboard rendering. The snapshot test in `backend/tests/test_operations.py` compares the full workflow against delivered order lines and current inventory. Enable it with `NEXORA_SNAPSHOT_TESTS=1` on the local project dataset.
+
 ### Before Phase 10 - procurement priority recommendations
 
 For standalone procurement advice using demand, inventory and supplier lead time, the parser recognizes these as inputs to the replenishment decision. It removes unrequested rankings and redundant threshold questions for the standard policy. Explicit ranking, group, stock filter and write requests retain their validation. The existing workflow reads delivered sales, inventory, supplier lead times and incoming orders.
@@ -567,7 +617,7 @@ Hybrid sends messages and planning context to Groq. It needs the configured Groq
 
 Groq calls omit display-only schema titles. The interpretation prompt consolidates repeated rules. Within the existing six-exchange window, all user messages, clarification questions and approval notices are preserved. Older routine acknowledgments are omitted beyond the last two exchanges.
 
-Groq and Hybrid API requests reuse validated read interpretations for up to five minutes in a 128-entry process-local cache keyed by mode, model, exact message and full retained history. A repeated message in a changed conversation normally misses. Writes, clarifications, results and approvals are never cached. Each accepted request initializes a new workflow. Direct evaluation calls bypass reuse. Restart the backend to clear the cache. Diagnostics record the selected mode, physical provider, model and cache hits. A hit skips interpretation only. Requests already handled with one cloud call and deterministic tools may see little benefit from Hybrid.
+Groq and Hybrid API requests reuse validated read interpretations for up to five minutes in a 128-entry process-local cache keyed by configuration fingerprint, mode, model, exact message and full retained history. A repeated message in a changed conversation normally misses. Writes, clarifications, results and approvals are never cached. Each accepted request initializes a new workflow. Direct evaluation calls bypass reuse. Diagnostics record the selected mode, physical provider, model and cache hits. A hit skips interpretation only. Requests already handled with one cloud call and deterministic tools may see little benefit from Hybrid.
 
 ### Manual model selection - local setup
 

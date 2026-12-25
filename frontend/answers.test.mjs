@@ -71,5 +71,11 @@ test('answer renders calculations, approval outcomes, empty results and ordinary
     assert.match(render(explained),/The target is covered.*Showing calculated results only.*Stock review/)
     assert.match(render(results([{report:{rows:[{category:'Audio',profit:23500}],capability:'get_category_sales'}}])),/₹23,500/)
     assert.match(render({},'failed'),/Original response/)
+    const branches=render(results(['Revenue leaders','Lowest volume'].map((scope,i)=>({report:{
+      scope,operation_step:i+1,group_fields:['region'],ranking:{entity:'product',metric:i?'units_sold':'revenue'},
+      rows:[{product_id:'hidden-id',product:'Phone',region:'West',units:6,revenue:4000}]
+    }}))))
+    assert.match(branches,/Revenue leaders.*Region.*Product.*Revenue.*Lowest volume.*Region.*Product.*Units/)
+    assert.doesNotMatch(branches,/hidden-id/)
   }finally{await server.close()}
 })

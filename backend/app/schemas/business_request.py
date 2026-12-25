@@ -3,6 +3,7 @@ from graphlib import TopologicalSorter
 from app.schemas.conditions import Condition, validate_conditions
 from app.schemas.ranking import Ranking, explicit_groups
 from app.schemas.research import START, END
+from app.schemas.operations import OperationStep, infer_steps, validate_steps
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -41,6 +42,7 @@ class BusinessRequest(BaseModel):
     filters: list[DepartmentFilter] = Field(default_factory=list)
     conditions: list[Condition] = Field(default_factory=list)
     rankings: list[Ranking] = Field(default_factory=list)
+    operations: list[OperationStep] = Field(default_factory=list)
     write_action: Literal["purchase_order", "unsupported"] | None = None
     order_quantity: int | None = None
     monthly: bool = False
@@ -52,7 +54,7 @@ class BusinessRequest(BaseModel):
     @classmethod
     def distinguish_groups(cls, data):
         """Recover explicit per-group scopes before checking the ranked-parent graph."""
-        if not isinstance(data, dict) or not isinstance(data.get("rankings"), (list, tuple)):
+        if not isinstance(data, dict) or data.get("operations") or not isinstance(data.get("rankings"), (list, tuple)):
             return data
         text = str(data.get("objective", "")).lower()
         available = registry.rankers()
@@ -99,8 +101,17 @@ class BusinessRequest(BaseModel):
                 self.intent = "analysis"
             if any(measures[key].method == "trend" for key in self.condition_metrics):
                 self.monthly = True
-            if self.rankings and not self.clarification_question:
-                self.clarification_question = "Please separate product comparisons and rankings. Which should I run first?"
+        if not self.operations and not self.clarification_question:
+            self.operations = infer_steps(self)
+        if self.operations:
+            validate_steps(self, available)
+            from app.agents.operations import prepare
+            prepare(self)
+        elif not self.clarification_question:
+            self.validate_rankings(available)
+        return self.validate_scope()
+
+    def validate_rankings(self, available):
         entities = {spec.entity for spec in self.rankings}
         if len(entities) != len(self.rankings):
             raise ValueError("Specify only one ranking per entity")
@@ -117,6 +128,8 @@ class BusinessRequest(BaseModel):
                 elif not rank.per:
                     self.rankings[index] = rank.model_copy(update={"per": parent.entity})
         TopologicalSorter({s.entity: [s.within] if s.within else [] for s in self.rankings}).prepare()
+
+    def validate_scope(self):
         if not self.objective or self.clarification_question == "":
             raise ValueError("Empty objective or question")
         if not set(self.departments).issubset(registry.departments):

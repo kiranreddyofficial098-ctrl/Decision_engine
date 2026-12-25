@@ -184,6 +184,7 @@ async def connect(request, tasks, caps, emit):
         return bind(Links.model_validate_json(content).links)
 
     chain = PROMPT | structured_model(Links, "task_links")
-    return await validated_call(chain, dict(request=dict(objective=request.objective, metrics=request.metrics,
-                                tasks=available, required=pairs, optional=not mandatory,
-                                mandatory_mappings=[e.model_dump() for e in edges])), parse, emit, operation="task_links")
+    return await validated_call(chain, dict(request=dict(
+        tasks=available, required=pairs, optional=not mandatory,
+        mandatory_mappings=[e.model_dump() for e in edges],
+        metrics=request.metrics, objective=request.objective)), parse, emit, operation="task_links")

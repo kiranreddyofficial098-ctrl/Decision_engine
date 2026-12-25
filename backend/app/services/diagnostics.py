@@ -102,21 +102,44 @@ def validation_issues(exc):
     return issues
 
 
-def tokens(response):
-    usage = getattr(response, "usage_metadata", None)
-    if not isinstance(usage, dict):
-        metadata = getattr(response, "response_metadata", None)
-        usage = metadata.get("token_usage") if isinstance(metadata, dict) else None
-    usage = usage if isinstance(usage, dict) else {}
+def tokens(response, provider="groq"):
+    def mapping(value):
+        return value if isinstance(value, dict) else {}
+
+    usage = mapping(getattr(response, "usage_metadata", None))
+    metadata = mapping(getattr(response, "response_metadata", None))
+    raw = mapping(metadata.get("token_usage"))
+
     def count(key, alias):
-        value = usage.get(key, usage.get(alias))
-        return value if type(value) is int and value >= 0 else None
+        for source in (usage, raw):
+            for field in (key, alias):
+                value = source.get(field)
+                if type(value) is int and value >= 0:
+                    return value
+        return None
     prompt = count("input_tokens", "prompt_tokens")
     output = count("output_tokens", "completion_tokens")
     total = count("total_tokens", "total_tokens")
     if total is None and prompt is not None and output is not None:
         total = prompt + output
-    return {"input": prompt, "output": output, "total": total}
+    result = {"input": prompt, "output": output, "total": total}
+    if provider != "groq":
+        return result
+    cached = None
+    for source in (usage, raw):
+        for field in ("input_token_details", "prompt_tokens_details", "input_tokens_details"):
+            details = mapping(source.get(field))
+            value = details.get("cache_read", details.get("cached_tokens"))
+            if type(value) is int and prompt is not None and 0 <= value <= prompt:
+                cached = value
+                break
+        if cached is not None:
+            break
+    # Missing cache metadata is unknown. Total is then only a conservative upper bound.
+    result.update(cached_input=cached, rate_limit_tokens=None)
+    if cached is not None and total is not None and total >= prompt:
+        result["rate_limit_tokens"] = total - cached
+    return result
 
 
 class Operation:
@@ -162,7 +185,9 @@ class Operation:
             response = record.pop("response", None)
             record["duration_ms"] = round((perf_counter()-start)*1000, 2)
             try:
-                record["tokens"] = tokens(response)
+                record["tokens"] = tokens(response, record["provider"])
+                if record["provider"] == "groq" and not record["provider_called"]:
+                    record["tokens"]["rate_limit_tokens"] = 0
                 logger.info(json.dumps(record, separators=(",", ":")))
             except Exception:
                 # A broken sink must never trigger a retry or mask the original failure.

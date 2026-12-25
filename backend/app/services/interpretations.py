@@ -18,8 +18,9 @@ def recent(history):
             or "require human approval" in text]
 
 
-def key(mode, model, message, history):
-    return sha256(json.dumps([mode, model, message, history], ensure_ascii=False).encode()).digest()
+def key(mode, model, message, history, version):
+    payload = [version, mode, model, message, history]
+    return sha256(json.dumps(payload, ensure_ascii=False).encode()).digest()
 
 
 def lookup(identity):
