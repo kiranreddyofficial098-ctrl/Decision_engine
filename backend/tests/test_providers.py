@@ -35,6 +35,23 @@ class Providers(unittest.IsolatedAsyncioTestCase):
         self.assertIn("current_stock gte 24", self.local.call_args.kwargs["json"]["messages"][-1]["content"])
         self.assertEqual(result.conditions[0].value, 24)
 
+    def test_ollama_repairs_only_failed_comparison(self):
+        first = dict(self.data, products=["PRD007"],conditions=[
+            dict(metric="current_stock",operator="lt",reference_metric=None,value=None)])
+        second = dict(self.data, products=[],intent="write",order_quantity=12,write_action="purchase_order",
+                      conditions=[dict(metric="units_sold",operator="gt",reference_metric="safety_stock")])
+        self.local.side_effect = [local_answer(**first),local_answer(**second)]
+        with providers.using("ollama"):
+            result = llm.understand("Find inventory below safety stock",[])
+        self.assertEqual(self.local.call_count,2)
+        self.assertEqual(result.products,["PRD007"])
+        self.assertEqual(result.intent,"analysis")
+        self.assertIsNone(result.write_action)
+        self.assertIsNone(result.order_quantity)
+        condition, = result.conditions
+        self.assertEqual((condition.metric,condition.operator,condition.reference_metric),
+                         ("current_stock","lt","safety_stock"))
+
     def setUp(self):
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)

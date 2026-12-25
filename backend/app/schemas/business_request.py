@@ -7,6 +7,7 @@ from app.schemas.operations import Dimension, OperationStep, infer_steps, valida
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from app.agents.registry import registry
 
@@ -116,10 +117,23 @@ class BusinessRequest(BaseModel):
         entities = {spec.entity for spec in self.rankings}
         if len(entities) != len(self.rankings):
             raise ValueError("Specify only one ranking per entity")
-        for spec in self.rankings:
+        for index, spec in enumerate(self.rankings):
             if spec.entity not in available or (spec.within is not None and spec.within not in entities):
-                raise ValueError(f"Unknown ranking or parent. Available: {registry.ranking_help()}")
-            available[spec.entity][1].ranking.validate_rank(spec)
+                field = "entity" if spec.entity not in available else "within"
+                raise PydanticCustomError("unknown_rank", f"Unknown ranking or parent. Available: {registry.ranking_help()}",
+                                          {"repair_paths": (("rankings",index,field),)})
+            contract = available[spec.entity][1].ranking
+            try:
+                contract.validate_rank(spec)
+            except ValueError as exc:
+                paths = []
+                if spec.metric not in contract.metrics:
+                    paths.append(("rankings",index,"metric"))
+                if spec.limit > contract.maximum:
+                    paths.append(("rankings",index,"limit"))
+                if not paths:
+                    raise
+                raise PydanticCustomError("invalid_rank", str(exc), {"repair_paths":paths}) from exc
         for index, rank in enumerate(self.rankings):
             parent = self.ranking_for(rank.within)
             if parent and parent.per:
@@ -132,7 +146,8 @@ class BusinessRequest(BaseModel):
 
     def validate_scope(self):
         if not self.objective or self.clarification_question == "":
-            raise ValueError("Empty objective or question")
+            fields = [(key,) for key in ("objective","clarification_question") if getattr(self,key)==""]
+            raise PydanticCustomError("blank_field","Empty objective or question",{"repair_paths":fields})
         if not set(self.departments).issubset(registry.departments):
             raise ValueError("Unknown department")
         keys = {f.name for f in self.filters}
@@ -145,7 +160,21 @@ class BusinessRequest(BaseModel):
             raise ValueError("Missing department")
         if self.start_date is not None or self.end_date is not None:
             if not (self.start_date and self.end_date):
-                raise ValueError("Both dates required")
-            if not START <= date.fromisoformat(self.start_date) <= date.fromisoformat(self.end_date) <= END:
+                missing = [(key,) for key in ("start_date","end_date") if not getattr(self,key)]
+                raise PydanticCustomError("missing_date","Both dates required",{"repair_paths":missing})
+            dates = []
+            invalid = []
+            for key in ("start_date","end_date"):
+                try:
+                    parsed = date.fromisoformat(getattr(self,key))
+                except ValueError:
+                    invalid.append((key,))
+                    continue
+                dates.append(parsed)
+                if not START <= parsed <= END:
+                    invalid.append((key,))
+            if invalid:
+                raise PydanticCustomError("invalid_date","Invalid reporting range",{"repair_paths":invalid})
+            if dates[0] > dates[1]:
                 raise ValueError("Invalid reporting range")
         return self

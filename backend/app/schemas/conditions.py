@@ -4,6 +4,7 @@ import operator
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic_core import PydanticCustomError
 
 
 class Measure(BaseModel):
@@ -27,7 +28,8 @@ class Condition(BaseModel):
     @model_validator(mode="after")
     def operand(self):
         if (self.value is None) == (self.reference_metric is None):
-            raise ValueError("Supply exactly one value or reference_metric")
+            raise PydanticCustomError("condition_operand", "Supply exactly one value or reference_metric",
+                                      {"repair_paths": (("value",), ("reference_metric",))})
         return self
 
     def matches(self, values):
@@ -46,12 +48,17 @@ def validate_conditions(conditions, measures):
     def link(a, b, strict):
         edges[a, b] = strict or edges.get((a, b), False)
 
-    for item in conditions:
+    for index, item in enumerate(conditions):
         left, right = item.metric, item.reference_metric
         if left not in measures or (right is not None and right not in measures):
-            raise ValueError(f"Conditions require registered metrics: {sorted(measures)}")
+            invalid = [("conditions", index, field) for field in ("metric","reference_metric")
+                       if getattr(item,field) is not None and getattr(item,field) not in measures]
+            raise PydanticCustomError("unknown_measure", f"Conditions require registered metrics: {sorted(measures)}",
+                                      {"repair_paths": invalid})
         if right is not None and measures[left].unit != measures[right].unit:
-            raise ValueError("Conditions require matching measurement units")
+            raise PydanticCustomError("incompatible_units", "Conditions require matching measurement units",
+                                      {"repair_paths": (("conditions",index,"reference_metric"),
+                                                        ("conditions",index,"value"))})
         if right is None:
             right = item.value
         if item.operator in ("lt", "lte", "eq"):

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from app.orchestration.orchestrator import orchestrate
 from app.schemas.chat import ChatInput
-from app.services.conversation_service import chat
+from app.services.conversation_service import chat, _sessions
 from app.core import config
 from scripts.scenario_fixtures import CASES, fixtures
 from types import SimpleNamespace
@@ -29,7 +29,8 @@ async def replay(key, message, cid=None):
          patch("app.agents.insights.ask", side_effect=groq.GroqError("Offline evaluation")):
         model.return_value.invoke.return_value = SimpleNamespace(content=json.dumps(fixtures()[key]))
         reply = chat(ChatInput(message=message,conversation_id=cid))
-        history = model.return_value.invoke.call_args.args[0]["history"]
+        history = (model.return_value.invoke.call_args.args[0]["history"] if model.return_value.invoke.called
+                   else _sessions[reply.conversation_id][1][:-2])
         if (cid is None) != (not history) or (cid and cid != reply.conversation_id):
             raise AssertionError("Chat context was not preserved")
         number, turn = map(int, key.split("."))

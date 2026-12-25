@@ -500,6 +500,25 @@ When an inventory comparison also requests product sales, objective normalizatio
 
 Scenario 14 returned OnePlus Nord CE4 with 2 units on hand against safety stock of 3, 52 units sold and INR 1,299,948 in delivered revenue from 2 October through 30 November 2026. The original omission did not recur on a fresh Hybrid replay. A regression fixture simulates missing Sales routing and checks that unrelated products are excluded. All 199 backend tests passed.
 
+### Before Phase 10 - conversational selections and short follow-ups
+
+The chat service now retains a private copy of the most recent validated request alongside the existing six-turn history in the same provider-bound session. The [follow-up resolver](backend/app/services/followups.py) handles unambiguous edits to a selection, including a different region or calendar month, a child ranking within a selected parent, stock checks, supplier lookups and reorder advice. It uses the ranking contracts and the existing snapshot date resolver. These turns can skip the request interpretation call. The planner and workflow still run again and use fresh records.
+
+“Inventory” and “stock” have the same meaning in this context. Without a clear product selection Nexora asks which products to use. A named sales region restricts sales, and the inventory check remains company-wide. Reorder advice never authorizes an order. Write instructions, changes of subject, complex filters and edits outside the resolver continue through normal interpretation with chat history. A new chat or model switch starts a separate context.
+
+Regression coverage includes both four-turn sequences, equivalent stock wording, missing context, a single month incorrectly marked monthly, new topics and approval checks. Scenarios 31 and 32 check the actual selected products, periods, inventory, recommendation quantities and suppliers against MongoDB. Live Hybrid checks used Groq for the opening questions and disabled further interpretation calls for the follow-ups. The separate database replays used simulated opening interpretations.
+
+### Before Phase 10 - targeted interpretation corrections
+
+The former retry guard rejected a whole correction if any previously valid field changed. [RequestParser](backend/app/services/request_contract.py) now keeps the original normalized interpretation for one correction. [RequestRepair](backend/app/services/request_repair.py) uses the complete validation error locations, including list positions and validator-supplied field paths, to accept only the corrections needed. It does not use the truncated diagnostic log as a source of repair instructions.
+
+- A malformed comparison operand permits changes to its value and reference metric together. The original metric, operator, other comparisons and unrelated request fields survive the retry. An omitted numeric constraint can be added by its registered measure without replacing existing comparisons.
+- For a nested field error, the model must retain list positions and lengths. A partial object can omit unrelated fields. A validator that identifies only an entire field or a related pair authorizes repair at that scope. Unidentified errors cannot authorize a wholesale rewrite.
+- Python normalizes and validates the merged request again. Missing, incompatible or contradictory corrections can still fail. Changes to valid write intent, quantity or approval-related details are ignored. The approval service remains the only path to execution.
+- All three modes share the parser. The maximum remains two attempts. A failed generation without a usable JSON object has no fields to preserve, so the existing fresh-generation retry still applies. Diagnostics label targeted retries with `correction_strategy=merge_invalid_fields` and do not log the draft or correction.
+
+Regression coverage includes nested operands, unrelated model edits, invalid corrections, protected purchase fields, missing thresholds, date and ranking repairs, and a simulated Ollama retry. These tests verify the merge behavior independently of live model variability.
+
 ### Before Phase 10 - reliability and architecture review
 
 The earlier request schema asked the model to describe the same selection twice, first as a ranking and again as a numbered operation. A schema-valid response could therefore reuse a rank index, confuse a regional filter with a grouping, or select a workflow that conflicted with the requested metrics. The earlier offline scenarios supplied known interpretations, so they could verify execution even when a live provider failed to interpret the question.

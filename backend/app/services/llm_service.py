@@ -266,6 +266,8 @@ def understand(message, history, *, max_attempts=2, reuse=False):
                     record["provider_called"] = True
                     result = chain.invoke(inputs)
                 record.update(response=result, stage="validation")
+                if parser.repair is not None:
+                    record["correction_strategy"] = "merge_invalid_fields"
                 request = parser.parse(result.content)
                 record["stage"] = "normalization"
                 normalized = normalize_period(request, message)

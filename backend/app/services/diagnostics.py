@@ -49,11 +49,19 @@ def trace(identifier=None):
 class InvalidChoice(ValueError):
     """Correctable model choice outside the allowed contract."""
 
+    def __init__(self, message, *, repair_paths=(), missing_item=None):
+        super().__init__(message)
+        self.repair_paths = repair_paths
+        self.missing_item = missing_item
+
 
 # Model-level validators have no Pydantic field location. Only emit constant labels.
 RULES = {
     "Conditions": ("conditions", "invalid_comparison"),
-    "Correction changed": ("correction", "changed_valid_field"),
+    "Unsupported requests cannot need clarification": ("clarification_question", "unexpected_question"),
+    "Correction changed": ("correction", "constraint_count"),
+    "Correction must": ("correction", "invalid_patch"),
+    "Correction omitted": ("correction", "missing_patch"),
     "Unknown department": ("departments", "unknown_department"),
     "Missing department": ("departments", "missing_department"),
     "Both dates required": ("start_date,end_date", "missing_date"),

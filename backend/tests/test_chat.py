@@ -122,6 +122,55 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         turns[3] = ("ai", "Understood: Sales.")
         self.assertEqual(interpretations.recent(turns), turns[:1] + turns[2:3] + turns[-4:])
 
+    async def test_inventory_synonyms_remember_region_and_ranking(self):
+        self.answer(intent="report",objective="Rank by revenue",metrics=["revenue"],
+                    rankings=[dict(entity="product",metric="revenue",direction="descending",limit=4)])
+        first = (await self.send("List the four highest-revenue products")).json()
+        cid = first["conversation_id"]
+        for message in ("Limit those to the southern region","inventory","Now check their stock.",
+                        "What about inventory?", "Which ones should we reorder?"):
+            reply = (await self.send(message,cid)).json()
+            self.assertEqual(reply["status"],"understood")
+            req = reply["request"]
+            self.assertEqual(req["region"],"South")
+            self.assertEqual(req["rankings"],first["request"]["rankings"])
+            self.assertFalse(reply["requires_approval"])
+        self.assertEqual(req["intent"],"recommendation")
+        self.assertEqual(self.provider.call_count,1)
+        orphan = (await self.send("Inventory")).json()
+        self.assertEqual(orphan["status"],"needs_clarification")
+        self.assertIsNone(orphan["workflow"])
+        self.assertIn("products",orphan["message"])
+
+    async def test_month_edit_and_nested_ranking_reuse_only_one_interpretation(self):
+        self.answer(intent="report",objective="Lowest selling category in September",monthly=True,
+                    start_date="2026-09-01",end_date="2026-09-30",metrics=["units_sold"],
+                    rankings=[dict(entity="category",metric="units_sold",direction="ascending",limit=1)])
+        first = (await self.send("Show the lowest selling category in September")).json()
+        cid = first["conversation_id"]
+        for text in ("Actually, use October instead.", "Find its two most profitable products.", "Who supplies them?"):
+            reply = (await self.send(text,cid)).json()
+            self.assertEqual(reply["status"],"understood")
+            req = reply["request"]
+            self.assertEqual((req["start_date"],req["end_date"]),("2026-10-01","2026-10-31"))
+            self.assertNotIn("September",req["objective"])
+        self.assertEqual(req["rankings"][1],dict(entity="product",metric="profit",direction="descending",
+                                                limit=2,within="category",per=None))
+        self.assertIn("supplier",req["metrics"])
+        self.assertEqual(self.provider.call_count,1)
+
+    async def test_new_topic_and_purchase_do_not_inherit_a_read(self):
+        self.answer(intent="report",objective="Products",rankings=[
+            dict(entity="product",metric="revenue",direction="descending",limit=2)])
+        cid = (await self.send("Top two products",None)).json()["conversation_id"]
+        self.answer(intent="unsupported",objective="Payroll",departments=[])
+        self.assertEqual((await self.send("Show payroll",cid)).json()["status"],"unsupported")
+        self.answer(intent="write",departments=["inventory"],write_action="purchase_order",
+                    order_quantity=5,products=["PRD001"])
+        order = (await self.send("Reorder five units of PRD001",cid)).json()
+        self.assertTrue(order["requires_approval"])
+        self.assertEqual(self.provider.call_count,3)
+
     async def test_followup(self):
         self.answer(clarification_question="Which period?")
         first = (await self.send("Check declining sales")).json()

@@ -315,8 +315,9 @@ class Reliability(IsolatedAsyncioTestCase):
     def test_retry_guard(self):
         with patch("app.services.llm_service.build_chain") as chain:
             chain.return_value.invoke.side_effect = [output(departments=["bad"]), output(products=["changed"])]
-            with self.assertRaises(ProviderFailure):
-                understand("filter products", [])
+            result = understand("filter products", [])
+            self.assertEqual(result.products, [])
+            self.assertIn("sales", result.departments)
             self.assertEqual(chain.return_value.invoke.call_count, 2)
             hint = chain.return_value.invoke.call_args.args[0]["correction"][-1][1]
             self.assertIn("Allowed departments", hint)

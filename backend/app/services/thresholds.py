@@ -65,6 +65,11 @@ def ground_thresholds(message, data, measures):
         if len(candidates) > 1:
             candidates = [c for c in candidates if c.get("operator") == op and c.get("value") == float(value)]
         if len(candidates) != 1 or id(candidates[0]) in used:
-            raise InvalidChoice(f"Include a numeric condition for {key} {op} {value} ({unit}).")
+            message = f"Include a numeric condition for {key} {op} {value} ({unit})."
+            existing = [i for i,c in enumerate(conditions) if c.get("metric")==key]
+            if not existing:
+                raise InvalidChoice(message, missing_item=("conditions","metric",key))
+            raise InvalidChoice(message, repair_paths=tuple(
+                ("conditions",i,field) for i in existing for field in ("value","reference_metric")))
         used.add(id(candidates[0]))
         candidates[0].update(operator=op, value=float(value))

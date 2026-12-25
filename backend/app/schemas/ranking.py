@@ -2,6 +2,7 @@
 import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 
 def explicit_groups(text, groups):
@@ -29,8 +30,14 @@ class Ranking(BaseModel):
     def check(self):
         if self.per and self.within and self.per != self.within:
             raise ValueError("Grouped dependent rankings must group by the selected parent")
-        if not self.entity or not self.metric or self.limit < 1 or self.within == self.entity:
-            raise ValueError("Invalid ranking entity, metric, count or scope")
+        invalid = [(key,) for key in ("entity","metric") if not getattr(self,key)]
+        if self.limit < 1:
+            invalid.append(("limit",))
+        if self.within == self.entity:
+            invalid.append(("within",))
+        if invalid:
+            raise PydanticCustomError("invalid_ranking","Invalid ranking entity, metric, count or scope",
+                                      {"repair_paths":invalid})
         return self
 
     @property

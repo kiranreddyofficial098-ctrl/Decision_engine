@@ -10,6 +10,7 @@ from app.agents.ranking import ground_nested_selection, ground_rank_fields, reso
 from app.agents.semantics import (ground_extremes, ground_ranked_advice, ground_ranked_subset,
                                   ground_supplier_lookup, ground_unranked_advice)
 from app.services.thresholds import ground_thresholds
+from app.services.request_repair import RequestRepair
 from app.schemas.business_request import BusinessRequest
 from app.services.diagnostics import InvalidChoice, validation_issues
 
@@ -356,20 +357,28 @@ def ground_intent(message, data, *, has_history):
 
 
 class RequestParser:
-    """One instance per request. Lock valid fields across a single correction."""
+    """One instance per request. Merge one correction before repeating validation."""
     def __init__(self, message="", history=()):
         self.has_history = bool(history)
         self.message = message
-        self.locked = {}
+        self.repair = None
         self.hint = ""
         self.minimum_sizes = {}
 
     def parse(self, content):
         try:
-            data = normalize(json.loads(content))
-            ground_intent(self.message, data, has_history=self.has_history)
+            data = json.loads(content)
         except json.JSONDecodeError:
             return BusinessRequest.model_validate_json(content)
+        if self.repair is not None:
+            data = self.repair.merge(data)
+        data = normalize(data)
+        try:
+            ground_intent(self.message, data, has_history=self.has_history)
+        except InvalidChoice as error:
+            if isinstance(data,dict) and (error.repair_paths or error.missing_item):
+                self.repair = RequestRepair(data, set(error.repair_paths), error.missing_item)
+            raise
         try:
             result = BusinessRequest.model_validate(data)
         except ValidationError as error:
@@ -383,12 +392,12 @@ class RequestParser:
                         + registry.ranking_help())))
                 paths = [i["field"] for i in issues]
                 fields = {p.split(".")[0] for path in paths for p in path.split(",")}
-                if "$" not in fields or all(e["type"] == "extra_forbidden" or e["loc"] for e in error.errors()):
-                    self.locked = {k: v for k, v in data.items() if k in BusinessRequest.model_fields
-                                   and k not in fields and not (k == "clarification_question" and v is None)}
+                self.repair = RequestRepair.capture(data, error)
                 self.minimum_sizes = {k: len(data[k]) for k in ("conditions", "rankings", "filters")
                                       if k in fields and isinstance(data.get(k), list)}
-                self.hint = "Correct only " + ", ".join(paths) + ". Preserve all valid fields."
+                if self.repair and self.repair.paths:
+                    paths = sorted(".".join(map(str,path)) for path in self.repair.paths)
+                self.hint = "Correct only " + ", ".join(paths) + ". Preserve valid fields and list order."
                 if "departments" in fields:
                     self.hint += f" Allowed departments: {registry.departments}."
                 if "conditions" in fields:
@@ -398,9 +407,7 @@ class RequestParser:
                 if "filters" in fields:
                     self.hint += f" Allowed filters: {sorted(registry.filters(registry.departments))}."
             raise
-        if any(k not in data or data[k] != v for k, v in self.locked.items()):
-            raise InvalidChoice("Correction changed valid request fields")
-        if not result.clarification_question and any(
+        if any(
                 len(getattr(result, k)) < size for k, size in self.minimum_sizes.items()):
             raise InvalidChoice("Correction changed the number of constraints")
         return result

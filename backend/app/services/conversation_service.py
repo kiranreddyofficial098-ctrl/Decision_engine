@@ -9,6 +9,7 @@ from app.orchestration.graph import initialize_workflow
 from app.orchestration.events import remember
 from app.orchestration.state import WorkflowSummary
 from app.services.llm_service import understand
+from app.services.followups import resolve_followup
 from app.services.providers import using
 
 _sessions = {}
@@ -42,7 +43,9 @@ def _chat(payload, reuse):
             raise ConversationConflict
         history = previous[1] if previous else []
 
-    request = understand(payload.message, history, reuse=reuse)
+    request = resolve_followup(payload.message, previous[3] if previous else None)
+    if request is None:
+        request = understand(payload.message, history, reuse=reuse)
     if request.intent == "write" and request.write_action == "purchase_order":
         if len(request.products) != 1 or not request.order_quantity or request.order_quantity < 1:
             request.clarification_question = "Which single product and how many units should I propose? Use a product ID or full model name."
@@ -76,5 +79,6 @@ def _chat(payload, reuse):
             remember(state)
         if len(_sessions) >= 256 and not previous:
             del _sessions[min(_sessions, key=lambda k: _sessions[k][0])]
-        _sessions[cid] = (monotonic(), turns[-12:], payload.provider)
+        context = request.model_copy(deep=True) if status in ("understood","needs_clarification") else None
+        _sessions[cid] = (monotonic(), turns[-12:], payload.provider, context)
     return response

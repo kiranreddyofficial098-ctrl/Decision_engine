@@ -8,7 +8,7 @@ LOW = r"\b(?:lowest|bottom|worst|least|fewest)\b"
 
 NUMBERS = "one two three four five six seven eight nine ten".split()
 
-def ranking_levels(text, rankers, *, modifiers=None):
+def ranking_levels(text, rankers, *, modifiers=None, spans=None):
     """Recover locally explicit constraints without merging unrelated clauses."""
     nouns = {}
     for entity in rankers:
@@ -25,6 +25,8 @@ def ranking_levels(text, rankers, *, modifiers=None):
         rf"(?P<target>{'|'.join(map(re.escape, nouns))})\b")
     text = text.lower()
     matches = list(pattern.finditer(text))
+    if spans is not None:
+        spans.extend(m.span() for m in matches)
     levels, parents = {}, {}
     for i, match in enumerate(matches):
         entity, count = nouns[match["target"]]
