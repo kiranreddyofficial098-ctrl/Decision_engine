@@ -288,6 +288,10 @@ class Reliability(IsolatedAsyncioTestCase):
     def test_schema(self):
         shape = BusinessRequest.model_json_schema()
         constrain(shape)
+        self.assertFalse({"operations","workflow_hint","requires_dependency_planning","population"}
+                         .intersection(shape["properties"]))
+        self.assertNotIn("OperationStep",shape["$defs"])
+        self.assertIn("totals_by",shape["properties"])
         self.assertNotIn("filters", shape["properties"])
         self.assertNotIn("DepartmentFilter", shape["$defs"])
         rank = shape["$defs"]["Ranking"]["properties"]
@@ -347,6 +351,9 @@ class Reliability(IsolatedAsyncioTestCase):
             self.assertEqual(report["semantic_accuracy_pct"], 50)
             self.assertEqual(report["avg_tokens_per_call"], 42)
             self.assertEqual(report["failures_by_field"], {"departments": 2})
+            self.assertEqual(report["first_pass_correct_pct"],0)
+            self.assertEqual([(x["case"],x["outcome"]) for x in report["results"]],
+                             [(1,"pass"),(2,"http_502")])
 
     async def test_parallel_screen(self):
         with patch("app.services.llm_service.build_chain") as chain:

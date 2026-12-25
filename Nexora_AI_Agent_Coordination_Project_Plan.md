@@ -500,6 +500,40 @@ When an inventory comparison also requests product sales, objective normalizatio
 
 Scenario 14 returned OnePlus Nord CE4 with 2 units on hand against safety stock of 3, 52 units sold and INR 1,299,948 in delivered revenue from 2 October through 30 November 2026. The original omission did not recur on a fresh Hybrid replay. A regression fixture simulates missing Sales routing and checks that unrelated products are excluded. All 199 backend tests passed.
 
+### Before Phase 10 - reliability and architecture review
+
+The earlier request schema asked the model to describe the same selection twice, first as a ranking and again as a numbered operation. A schema-valid response could therefore reuse a rank index, confuse a regional filter with a grouping, or select a workflow that conflicted with the requested metrics. The earlier offline scenarios supplied known interpretations, so they could verify execution even when a live provider failed to interpret the question.
+
+| Layer | Current responsibility |
+|---|---|
+| Request prompt | Groq and Ollama share the same vocabulary, snapshot and registered measures. Conversation history, the latest message and corrections follow those instructions. |
+| Provider contract | Return business intent, dimensions, rankings, conditions, named filters, dates and write details. Express explicit successive grouped totals as ordered lists of dimensions in `totals_by`. The provider no longer returns `operations`, `population`, `requires_dependency_planning` or `workflow_hint`. |
+| Request parser | Check explicit language against filters, metrics, limits, grouping and time. Keep follow-up context and unresolved questions. A requested lookup can supply an attribute missing from the input. |
+| Python planning | Derive read scope, choose compatible registered workflows, compile filters, repeated rankings and rollups, and validate references and required links. Existing internal plans remain supported. Ambiguous tool choices and cross-department mappings can still use the specialized planning calls. |
+| Execution | LangGraph dispatch, live monitoring, typed evidence, write restrictions and admin review remain in place. The initial interpretation call cannot authorize a purchase. |
+
+The review consolidated the normalization sequence and moved the missing-performance-measure check out of the chat transport. Clarifications about explicit ranking measures are resolved only when the registered measures support the supplied wording. Ranking modifiers are checked against literal filters. Missing references, unsupported dimensions and ambiguous rollup sources remain validation or clarification cases. Python still uses language heuristics, so unfamiliar phrasing and ambiguous multi-stage requests need further regression coverage.
+
+**Live regression procedure**
+
+Run from the backend directory. Preview cases without sending requests, then choose a provider and budget. The runner bypasses local interpretation reuse and never dispatches database or write tools. Hybrid uses Groq for this stage. Each retry counts toward the cap. A failed semantic check, provider error or incomplete requested full pass exits nonzero.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_live
+.\.venv\Scripts\python.exe -m scripts.evaluate_live --live --provider groq --once --max-calls 12 --interval 25
+.\.venv\Scripts\python.exe -m scripts.evaluate_live --live --provider ollama --once --max-calls 12 --interval 0
+```
+
+The ten-case suite checks simple reports, comparisons, dates, independently directed nested rankings, supplier and inventory lookups, filter order and group scope. The runner distinguishes first-attempt structural success, first-attempt semantic success, retries and final correctness. Use `--start-case` to start a focused run. No production rule depends on a case number or exact test sentence.
+
+**Review observations** — The initial Groq pass produced ten valid responses with nine correct interpretations. Follow-up samples varied. One four-question retest passed two, then a four-call budget covered three questions with two passes and one clarification. The final focused supplier check passed on both providers after correcting spurious filters and redundant questions. Ollama also passed the pooled regional ranking after normalization. These focused checks do not establish a perfect full-suite live pass. The North question used about 1,700 input tokens versus 2,969 in an earlier trace.
+
+### Before Phase 10 - pooled ranking scope
+
+For a clearly stated ranking within a ranked subset, the parser can recover the dependency from the wording and registered ranking entities. A single named region filters the sales records. Selecting one result across several categories pools those categories. Asking for one in each category retains the separate groups. A local “by sales” qualifier means delivered units even when a different level is ranked by revenue.
+
+Redundant linear rank operations can be rebuilt from the explicit ranking relationship when all entities match. Mixed filters, aggregates, extra grouping dimensions and independent branches stay on their existing validation paths. The regression test covers a repeated step index and confirms category selection feeds product ranking, followed by company-wide inventory for the selected product.
+
 ### Before Phase 10 - completion limits and nested ranking ties
 
 Groq can return a completion-limit status string in the failed generation field. Nexora logs `generation_failure=completion_limit` and treats this as a missing candidate. For supported GPT-OSS request interpretation, the existing second attempt uses low reasoning effort with the original prompt and strict schema. Correctable drafts retain validation feedback. A rate limit may still block a retry.
@@ -540,7 +574,7 @@ For current availability listings, manufacturer names map to catalog brands. Exp
 
 ### Before Phase 10 - operation-based planning
 
-The request model can now express a calculation as a sequence of filters, rankings and grouped totals. The existing understanding call returns these operations alongside typed conditions and rankings. Simple reads and existing nested ranking workflows keep their established paths. When a model omits operations for mixed comparisons and rankings or repeated ranking entities, Python can infer common sequences from the operands and ordering cues. Ambiguous requests may still need clarification.
+The internal request can express a calculation as a sequence of filters, rankings and grouped totals. Python compiles those steps from typed selections and ordering cues. Simple reads and existing nested ranking workflows keep their established paths. Ambiguous requests may still need clarification.
 
 - Each step reads source 0 (the base records) or one earlier step using its one-based position. Two steps can read the same source for independent lists. A later step can narrow or regroup a previous selection. The dashboard displays each terminal result and the monitor shows calculation progress.
 - A rank refers to a one-based ranking index. Filter index 0 applies all conditions together, and a positive index selects one condition. Aggregate index 0 sums units, revenue, cost and gross profit. Margins use total profit divided by total revenue. Grouping can use region, category, brand, supplier and product. Ranking options come from registered ranking contracts.
@@ -858,7 +892,7 @@ Phase 7 implemented. The [registry](backend/app/agents/workflows.py) now contain
 | replenishment | Sales history, current stock, lead times and incoming orders. “Should we reorder PRD008?” |
 | category_ranking | Rank categories, rank products within the combined selection and check supply. “Should we reorder the top two products across the top three categories?” |
 
-**7.1–7.3 Selection.** The existing request interpretation prompt includes short descriptions derived from the registry. A workflow_hint is advisory. A null hint permits local matching. A conflicting hint, multiple matches or an uncovered objective sends the request to dynamic planning. The [planner](backend/app/agents/planning_agent.py) requires compatible departments, intent, available read handlers, metrics and dependency requirements. Unresolved clarifications and writes do not use the templates.
+**7.1–7.3 Selection.** Python matches the interpreted intent against the workflow registry. An internal workflow_hint is advisory for legacy requests. A conflicting hint, multiple matches or an uncovered objective sends the request to dynamic planning. The [planner](backend/app/agents/planning_agent.py) requires compatible departments, intent, available read handlers, metrics and dependency requirements. Unresolved clarifications and writes do not use the templates.
 
 **7.4 Dynamic fallback.** Requests with additional measures or incompatible scopes use normal hybrid capability selection and, where necessary, model-generated links. A malformed or tampered plan fails validation before dispatch. It is never executed as a fallback. [Live workflow cards](frontend/Workflow.jsx) show the selected template description or dynamic planning and the steps executed.
 

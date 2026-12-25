@@ -27,6 +27,38 @@ def screen(text=QUESTION):
 
 
 class MultiLevel(unittest.IsolatedAsyncioTestCase):
+    async def test_pooled_ranking_with_duplicate_operation_index(self):
+        import json
+        from app.services.request_contract import RequestParser
+        text = ("Identify the highest-revenue product in the two worst-performing categories "
+                "in North by sales and check its inventory.")
+        data = screen().model_dump()
+        data.update(intent="report",objective=text,region="North",workflow_hint="sales_performance",
+                    population="independent",metrics=["revenue","current_stock"],rankings=[
+                        dict(entity="category",metric="units_sold",direction="ascending",limit=2,per="region"),
+                        dict(entity="product",metric="revenue",direction="descending",limit=1,
+                             within="category",per="category")],
+                    operations=[dict(kind="rank",source=0,index=1,groups=["region"]),
+                                dict(kind="rank",source=1,index=1,groups=["category"])])
+        req = normalize_period(RequestParser(text).parse(json.dumps(data)),text)
+        self.assertIsNone(req.clarification_question)
+        self.assertFalse(req.operations)
+        self.assertEqual([(r.entity,r.metric,r.limit,r.direction,r.within,r.per) for r in req.rankings],
+                         [("category","units_sold",2,"ascending",None,None),
+                          ("product","revenue",1,"descending","category",None)])
+        plan = await propose(req,registry.discover(req.departments))
+        tasks = {t.capability:t for t in plan.tasks}
+        product = tasks["get_top_selling_products"]
+        self.assertEqual(product.parameters.region,"North")
+        self.assertEqual(product.input_mapping["categories"].source_task,tasks["get_category_sales"].task_id)
+        self.assertEqual(tasks["get_stock_levels"].input_mapping["products"].source_task,product.task_id)
+        # An explicit per-parent request must not be collapsed into a pooled selection.
+        grouped = text.replace("in the two","in each of the two")
+        data.update(operations=[],objective=grouped)
+        data["rankings"][0]["per"] = None
+        req = normalize_period(RequestParser(grouped).parse(json.dumps(data)),grouped)
+        self.assertEqual(req.ranking_for("product").per,"category")
+
     def test_advice_after_mixed_metric_rankings(self):
         import json
         from app.services.request_contract import RequestParser

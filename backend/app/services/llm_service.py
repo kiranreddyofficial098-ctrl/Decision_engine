@@ -16,7 +16,6 @@ from app.services import providers, interpretations, request_contract, threshold
 from app.agents import semantics, workflows, ranking
 from app.services.diagnostics import InvalidChoice, Operation
 from app.agents.objective import normalize_objective
-from app.agents.workflows import descriptions
 from app.prompts.request_prompt import REQUEST_PROMPT, LOCAL_PROMPT
 from app.agents.registry import registry
 from app.schemas.business_request import BusinessRequest, END, START
@@ -69,7 +68,7 @@ def _bindings():
     filters = {dept: sorted(names) for dept in registry.departments if (names := registry.filters([dept]))}
     return dict(
         departments=registry.describe(), start=START.isoformat(), end=END.isoformat(),
-        workflows=descriptions(), rankers=registry.ranking_help(),
+        rankers=registry.ranking_help(),
         extra_filters=str(filters) if filters else "none; omit filters",
         measures=", ".join(f"{k} ({m.unit})" for k, m in sorted(registry.measures().items())),
     )

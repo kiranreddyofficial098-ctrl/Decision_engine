@@ -43,9 +43,6 @@ def _chat(payload, reuse):
         history = previous[1] if previous else []
 
     request = understand(payload.message, history, reuse=reuse)
-    if (request.intent == "analysis" and not request.metrics
-            and "perform" in request.objective.lower()):
-        request.clarification_question = "Which measure should I use, such as declining sales, low margins or excess inventory?"
     if request.intent == "write" and request.write_action == "purchase_order":
         if len(request.products) != 1 or not request.order_quantity or request.order_quantity < 1:
             request.clarification_question = "Which single product and how many units should I propose? Use a product ID or full model name."

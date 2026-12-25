@@ -24,6 +24,72 @@ def goal(text=QUESTION):
 
 
 class RankingTests(unittest.IsolatedAsyncioTestCase):
+    def test_ground_rank_descriptors_without_losing_real_filters(self):
+        import json
+        from app.services.request_contract import RequestParser
+        text = "Find the lowest-revenue product in the three best-performing categories in West by sales"
+        data = dict(intent="report",objective=text,departments=["sales"],metrics=["revenue"],
+                    products=["lowest-revenue"],categories=["three best-performing"],region="West",
+                    customer="West",totals_by=[["region","category"]],start_date=None,end_date=None,
+                    conditions=[dict(metric="revenue",operator="gt",value=0)],
+                    clarification_question="What is the definition of best performing?",rankings=[
+                        dict(entity="product",metric="revenue",direction="descending",limit=1,within="category"),
+                        dict(entity="category",metric="revenue",direction="ascending",limit=3)])
+        req = normalize_period(RequestParser(text).parse(json.dumps(data)),text)
+        self.assertFalse(req.products or req.categories or req.customer or req.conditions or req.totals_by)
+        self.assertIsNone(req.clarification_question)
+        self.assertTrue(req.ranking_for("product").ascending)
+        self.assertEqual(req.ranking_for("category").metric,"units_sold")
+        qualified = "Show the three highest revenue products with positive revenue for Sony"
+        data.update(objective=qualified,products=["Sony"],categories=[],customer=None,totals_by=[],
+                    clarification_question=None,rankings=[dict(entity="product",metric="revenue",
+                    direction="descending",limit=3)])
+        result = RequestParser(qualified).parse(json.dumps(data))
+        self.assertEqual(result.products,["Sony"])
+        self.assertEqual(result.conditions[0].value,0)
+        data.update(objective="Show four most profitable products",products=["most_profitable"],
+                    conditions=[dict(metric="units_sold",operator="gt",value=0)],
+                    rankings=[dict(entity="product",metric="profit",direction="descending",limit=4)])
+        result = RequestParser(data["objective"]).parse(json.dumps(data))
+        self.assertFalse(result.products or result.conditions)
+
+    def test_requested_lookup_does_not_require_vendor_name(self):
+        import json
+        from app.services.request_contract import RequestParser
+        text = "Show the five highest selling products and their suppliers"
+        data = dict(intent="report",objective=text,departments=["sales"],metrics=["units_sold"],
+                    products=[],categories=[],start_date=None,end_date=None,rankings=[
+                        dict(entity="product",metric="units_sold",direction="descending",limit=5)])
+        for question,expected in [("Please provide supplier names or IDs",None),
+                                  ("Which dates and supplier names?","Which dates and supplier names?")]:
+            raw = json.dumps(dict(data,clarification_question=question))
+            result = normalize_period(RequestParser(text).parse(raw),text)
+            self.assertEqual(result.clarification_question,expected)
+            if not expected:
+                self.assertIn("inventory",result.departments)
+                self.assertTrue(result.requires_dependency_planning)
+
+    def test_only_resolve_supported_explicit_metric_questions(self):
+        import json
+        from app.services.request_contract import RequestParser
+        def parse(text, question):
+            data = dict(intent="report",objective=text,departments=["sales"],region="West",
+                        metrics=[],products=[],categories=[],start_date=None,end_date=None,
+                        clarification_question=question,rankings=[
+                            dict(entity="category",metric="profit",direction="descending",limit=3),
+                            dict(entity="product",metric="profit",direction="ascending",limit=1,
+                                 within="category")])
+            return normalize_period(RequestParser(text).parse(json.dumps(data)),text)
+        question = "How should category performance be measured?"
+        base = "Highest revenue product in the three worst performing categories in West"
+        req = parse(base+" by sales",question)
+        self.assertIsNone(req.clarification_question)
+        self.assertEqual(req.ranking_for("product").metric,"revenue")
+        self.assertEqual(req.ranking_for("category").metric,"units_sold")
+        self.assertEqual(parse(base,question).clarification_question,question)
+        other = "Which region should I measure?"
+        self.assertEqual(parse(base+" by sales",other).clarification_question,other)
+
     def test_distinct_counts(self):
         req = goal("Top two products across the top three categories and check if I should reorder stock")
         self.assertEqual((req.ranking_for("product").limit, req.ranking_for("category").limit, req.intent), (2, 3, "recommendation"))

@@ -6,6 +6,7 @@ import re
 from app.schemas.research import START, END
 from pydantic import ValidationError
 from app.agents.registry import registry
+from app.agents.ranking import ground_nested_selection, ground_rank_fields, resolve_rank_question
 from app.agents.semantics import (ground_extremes, ground_ranked_advice, ground_ranked_subset,
                                   ground_supplier_lookup, ground_unranked_advice)
 from app.services.thresholds import ground_thresholds
@@ -15,6 +16,10 @@ from app.services.diagnostics import InvalidChoice, validation_issues
 
 def constrain(shape):
     props, defs = shape["properties"], shape["$defs"]
+    # Provider output describes business selections. Only Python builds an executable plan.
+    for key in ("operations", "requires_dependency_planning", "population", "workflow_hint"):
+        props.pop(key, None)
+    defs.pop("OperationStep", None)
     props["departments"]["items"]["enum"] = sorted(registry.departments)
 
     def restrict(field, names):
@@ -322,6 +327,34 @@ def ground_entity_report(message, data):
                     metrics=["customer_orders"], population="independent", requires_dependency_planning=False)
 
 
+def ground_intent(message, data, *, has_history):
+    """Apply scope, date and comparison rules once, before typed validation."""
+    if not isinstance(data, dict) or data.get("intent") not in ("analysis", "report", "recommendation"):
+        return
+    if data.get("write_action") or data.get("order_quantity") is not None:
+        return
+    if not has_history:
+        ground_rank_fields(message, data)
+        resolve_rank_question(message, data)
+    resolve_month(message, data)
+    ground_availability(message, data)
+    if not has_history and not data.get("operations") and data.get("intent") in ("report","analysis"):
+        ground_brand_report(message, data)
+        ground_delivery_report(message, data)
+    ground_thresholds(message, data, registry.measures())
+    ground_nested_selection(message, data)
+    if data.get("operations") or data.get("totals_by"):
+        return
+    ground_supplier_lookup(message, data)
+    if not has_history:
+        ground_unranked_advice(message, data)
+        ground_ranked_advice(message, data)
+    ground_ranked_subset(message, data)
+    ground_extremes(message, data)
+    if not has_history:
+        ground_entity_report(message, data)
+
+
 class RequestParser:
     """One instance per request. Lock valid fields across a single correction."""
     def __init__(self, message="", history=()):
@@ -334,23 +367,7 @@ class RequestParser:
     def parse(self, content):
         try:
             data = normalize(json.loads(content))
-            ground_availability(self.message, data)
-            resolve_month(self.message, data)
-            if (not self.has_history and isinstance(data, dict) and not data.get("operations")
-                    and data.get("intent") in ("report", "analysis")):
-                ground_brand_report(self.message, data)
-                ground_delivery_report(self.message, data)
-            ground_thresholds(self.message, data, registry.measures())
-            if isinstance(data, dict) and not data.get("operations"):
-                ground_supplier_lookup(self.message, data)
-                if not self.has_history:
-                    ground_unranked_advice(self.message, data)
-                    ground_ranked_advice(self.message, data)
-                ground_ranked_subset(self.message, data)
-            if isinstance(data,dict) and not data.get("operations"):
-                ground_extremes(self.message, data)
-            if not self.has_history and isinstance(data,dict) and not data.get("operations"):
-                ground_entity_report(self.message, data)
+            ground_intent(self.message, data, has_history=self.has_history)
         except json.JSONDecodeError:
             return BusinessRequest.model_validate_json(content)
         try:

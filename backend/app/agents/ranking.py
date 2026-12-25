@@ -8,7 +8,7 @@ LOW = r"\b(?:lowest|bottom|worst|least|fewest)\b"
 
 NUMBERS = "one two three four five six seven eight nine ten".split()
 
-def ranking_levels(text, rankers):
+def ranking_levels(text, rankers, *, modifiers=None):
     """Recover locally explicit constraints without merging unrelated clauses."""
     nouns = {}
     for entity in rankers:
@@ -28,6 +28,9 @@ def ranking_levels(text, rankers):
     levels, parents = {}, {}
     for i, match in enumerate(matches):
         entity, count = nouns[match["target"]]
+        if modifiers is not None:
+            for start in (match.start(),match.start("order")):
+                modifiers.add(re.sub(r"[\s_-]+"," ",text[start:match.start("target")]).strip())
         word = match["count"] or match["before"]
         if word:
             count = int(word) if word.isdigit() else NUMBERS.index(word) + 1
@@ -38,6 +41,8 @@ def ranking_levels(text, rankers):
         metric = metric[1].replace(" ", "_") if metric else next(
             (m for m in ("profit", "revenue") if m in match[0]), None)
         contract = rankers[entity][1].ranking
+        if not metric and re.search(r"\bby sales\b(?! (?:revenue|value))", gap) and "units_sold" in contract.metrics:
+            metric = "units_sold"
         if (not metric and contract.default_metric and "selling" in match[0]
                 and not re.search(r"\b(?:profit|revenue)\b", gap if len(matches) > 1 else text)):
             metric = contract.default_metric
@@ -52,6 +57,107 @@ def ranking_levels(text, rankers):
                   and re.fullmatch(r"(?:within|among|across|in)(?: the)?", text[:match.start()].strip())):
                 parents[other] = entity
     return levels, parents
+
+
+def ground_rank_fields(message, data):
+    """Separate explicit ranking modifiers from literal filters and requested totals."""
+    ranks = data.get("rankings")
+    if (data.get("intent") not in ("report","analysis") or data.get("operations")
+            or not isinstance(ranks,list) or not ranks or not all(isinstance(r,dict) for r in ranks)):
+        return
+    from app.agents.registry import registry
+    modifiers = set()
+    levels, _ = ranking_levels(message, registry.rankers(), modifiers=modifiers)
+    if not levels:
+        return
+    for field in ("products","categories"):
+        if isinstance(data.get(field),list):
+            data[field] = [v for v in data[field] if not isinstance(v,str)
+                           or re.sub(r"[\s_-]+"," ",v.casefold()).strip() not in modifiers]
+    text = message.casefold()
+    if data.get("region") and data.get("customer")==data["region"] and not re.search(r"\b(customer|buyer|client)\b",text):
+        data["customer"] = None
+    # A rank already uses its measure. A further total or threshold requires evidence.
+    totals = data.get("totals_by")
+    dimensions = set(levels) | ({"region"} if data.get("region") else set())
+    if (isinstance(totals,list) and len(totals)==1 and isinstance(totals[0],list) and totals[0]
+            and all(isinstance(k,str) and k in dimensions for k in totals[0]) and not re.search(
+            r"\b(totals?|sum|aggregate\w*|roll[ -]?ups?|combined|breakdown|summari[sz]\w*|subtotal\w*|by region|by category)\b",text)):
+        data["totals_by"] = []
+    conditions = data.get("conditions")
+    if (isinstance(conditions,list) and not re.search(
+            r"[<>=%]|\b(zero|positive|negative|nonzero|above|below|over|under|than|least|most of|"
+            r"at most|only|without|unsold|exceed\w*|no|0|with sales|that sold|having sales)\b", text)):
+        measures = {metric for _,_,metric in levels.values() if metric}
+        owners = registry.rankers()
+        measures.update(owners[e][1].ranking.default_metric for e in levels)
+        data["conditions"] = [c for c in conditions if not (
+            isinstance(c,dict) and isinstance(c.get("metric"),str) and c["metric"] in measures and c.get("operator")=="gt"
+            and c.get("value")==0 and not c.get("reference_metric"))]
+
+
+def resolve_rank_question(message, data):
+    """A metric question is redundant only if every ranked entity has a known measure."""
+    question = data.get("clarification_question")
+    if (not isinstance(question, str) or data.get("intent") not in ("analysis","report")
+            or data.get("conditions") or data.get("operations") or data.get("totals_by")
+            or re.search(r"\b(?:or|either|versus|compare|growth|decline|trend|margin|forecast)\b", message, re.I)
+            or not re.search(r"\b(?:metric|measure|definition|define|measured|rank by|sales volume|profitability|gross profit)\b",
+                             question, re.I)
+            or re.search(r"\b(?:when|where|dates?|period|region|location|quantity|group|threshold|how many)\b",
+                         question, re.I)):
+        return
+    from app.agents.registry import registry
+    rankers = registry.rankers()
+    levels, _ = ranking_levels(message, rankers)
+    ranks = data.get("rankings")
+    if (not levels or not isinstance(ranks,list) or len(ranks)!=len(levels)
+            or not all(isinstance(r,dict) and isinstance(r.get("entity"),str) for r in ranks)
+            or set(levels)!={r["entity"] for r in ranks}):
+        return
+    if all(metric in rankers[entity][1].ranking.metrics
+           for entity, (_,_,metric) in levels.items()):
+        data["clarification_question"] = None
+
+
+def ground_nested_selection(message, data):
+    """Compile an explicit chain of pooled rankings before validating redundant step IDs."""
+    if (not isinstance(data, dict) or data.get("intent") not in ("report","analysis","recommendation")
+            or data.get("clarification_question") or data.get("conditions")
+            or re.search(r"\b(each|every|per|separately|independently|grouped|breakdown|respectively)\b",
+                         message, re.I)):
+        return
+    ranks = data.get("rankings")
+    if not isinstance(ranks,list) or len(ranks)<2 or not all(isinstance(r,dict) for r in ranks):
+        return
+    from app.agents.registry import registry
+    levels, parents = ranking_levels(message, registry.rankers())
+    if (len(levels)!=len(ranks) or len(parents)!=len(ranks)-1
+            or not all(isinstance(r.get("entity"),str) for r in ranks)
+            or {r["entity"] for r in ranks} != set(levels)):
+        return
+    steps = data.get("operations", [])
+    if not isinstance(steps,list) or (steps and (len(steps)!=len(ranks) or not all(
+        isinstance(s,dict) and s.get("kind")=="rank" and s.get("source")==i
+        for i,s in enumerate(steps)))):
+        return
+    # Only discard partitions that duplicate the selected parent or a fixed scope.
+    fixed = {"region"} if data.get("region") else set()
+    if any(r.get("per") not in (None, parents.get(r["entity"]), *fixed) for r in ranks):
+        return
+    for step in steps:
+        groups = step.get("groups")
+        if not isinstance(groups,list) or any(g not in (*parents.values(),*fixed) for g in groups):
+            return
+    for rank in ranks:
+        entity = rank["entity"]
+        direction, count, metric = levels[entity]
+        rank.update(within=parents.get(entity), per=None, direction=direction)
+        if count is not None:
+            rank["limit"] = count
+        if metric:
+            rank["metric"] = metric
+    data.update(operations=[], population="subset", requires_dependency_planning=True, workflow_hint=None)
 
 
 def ranked(request):

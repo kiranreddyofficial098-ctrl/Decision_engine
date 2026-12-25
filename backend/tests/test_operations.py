@@ -45,6 +45,23 @@ def results(req, stock=False):
 
 
 class OperationTests(unittest.TestCase):
+    def test_compile_rank_and_totals_without_step_numbers(self):
+        req = request(objective="Rank one product per region per category then total by region",
+                      conditions=[], rankings=[rank(limit=1)], totals_by=[["region"]])
+        self.assertEqual([(s.kind,s.source,s.index,s.groups) for s in req.operations],
+                         [("rank",0,1,["region","category"]),("aggregate",1,0,["region"])])
+        rows = evaluate(req,inputs(),None).findings[0].report.rows
+        self.assertEqual({r.region:r.revenue for r in rows},{"North":900,"South":700})
+        self.assertEqual(BusinessRequest.model_validate_json(req.model_dump_json()),req)
+
+    def test_rollups_have_one_source(self):
+        req = request(conditions=[], rankings=[], totals_by=[["category"],[]])
+        self.assertEqual(evaluate(req,inputs(),None).findings[0].report.rows[0].revenue,2400)
+        ambiguous = request(rankings=[rank(),rank("units_sold")],conditions=[],totals_by=[["category"]])
+        self.assertTrue(ambiguous.clarification_question)
+        with self.assertRaises(ValueError):
+            request(intent="write",rankings=[],conditions=[],totals_by=[["category"]])
+
     def test_order_and_empty_selection(self):
         self.assertEqual(results(request(objective="Filter margins then rank by revenue")), [["B","C"]])
         self.assertEqual(results(request(objective="Rank by revenue then check margins")), [["B"]])

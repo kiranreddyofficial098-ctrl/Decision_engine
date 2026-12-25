@@ -2,6 +2,10 @@
 import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
+from app.schemas.ranking import explicit_groups
+
+
+Dimension = Literal["region", "category", "brand", "supplier", "product"]
 
 
 class OperationStep(BaseModel):
@@ -9,15 +13,26 @@ class OperationStep(BaseModel):
     kind: Literal["filter", "rank", "aggregate"]
     source: int = Field(strict=True)
     index: int = Field(strict=True)
-    groups: list[Literal["region", "category", "brand", "supplier", "product"]]
+    groups: list[Dimension]
 
 
 def infer_steps(req):
-    """Compile unambiguous legacy requests when a provider omitted explicit steps."""
+    """Compile typed intent to a bounded graph. Model output never supplies step IDs."""
     ranks = req.rankings
     entities = [r.entity for r in ranks]
     duplicate = len(entities) != len(set(entities))
-    if not ranks or not (duplicate or req.conditions):
+    # For one ranked entity, jointly named partitions describe a single breakdown.
+    # Nested selections keep the parent path supplied by the ranking contracts.
+    partitions = []
+    if len(ranks)==1 and not ranks[0].within:
+        from app.agents.registry import registry
+        owner = registry.rankers().get(ranks[0].entity)
+        if owner:
+            dimensions = owner[1].ranking.groups
+            explicit = explicit_groups(req.objective, dimensions)
+            if len(explicit)>1:
+                partitions = [g for g in dimensions if g in explicit]
+    if not partitions and not req.totals_by and not (ranks and (duplicate or req.conditions)):
         return []
     if len(set(ranks)) != len(ranks):
         raise ValueError("Identical rankings require distinct explicit operation sources")
@@ -33,6 +48,7 @@ def infer_steps(req):
     def append(kind, source, index, groups=()):
         steps.append(OperationStep(kind=kind,source=source,index=index,groups=list(groups)))
         return len(steps)
+    after = after and bool(ranks)
     base = append("filter",0,0) if req.conditions and not after else 0
     remaining = list(enumerate(ranks,1))
     ids = {}
@@ -46,7 +62,8 @@ def infer_steps(req):
             source = ids.get(rank.within,base)
             if duplicate and after and rank.entity in ids:
                 source = ids[rank.entity]
-            ids[rank.entity] = append("rank",source,i,[rank.per] if rank.per else [])
+            groups = partitions or ([rank.per] if rank.per else [])
+            ids[rank.entity] = append("rank",source,i,groups)
             remaining.remove((i,rank))
             break
         else:
@@ -54,6 +71,14 @@ def infer_steps(req):
     if req.conditions and after:
         for leaf in sorted(set(range(1,len(steps)+1)) - {s.source for s in steps}):
             append("filter",leaf,0)
+    if req.totals_by:
+        leaves = set(range(1,len(steps)+1)) - {s.source for s in steps}
+        if len(leaves)>1:
+            req.clarification_question = "Which selection should the grouped totals cover?"
+            return []
+        source = next(iter(leaves),0)
+        for dimensions in req.totals_by:
+            source = append("aggregate",source,0,dimensions)
     return steps
 
 

@@ -1,14 +1,27 @@
 """Normalize request semantics and guard against missing constraints before planning."""
 import re
 
-from app.agents.ranking import RANK, normalize_rankings, ranked, stock_check
+from app.agents.ranking import normalize_rankings, ranked, stock_check
 from app.agents.registry import registry
-from app.agents.semantics import SUPPLY_PATTERN, trend_filter, supplier_lookup, inventory_selector, supply_screen, extreme_dimension
+from app.agents.semantics import (SUPPLY_PATTERN, trend_filter, supplier_lookup,
+                                  inventory_selector, supply_screen, extreme_dimension, scope)
 
 
 def normalize_objective(request, message):
+    """Resolve business semantics first, then derive dependency metadata once."""
     if request.operations or request.intent not in {"analysis", "report", "recommendation"} or request.clarification_question:
         return
+    _normalize_read(request, message)
+    if (request.intent == "analysis" and not request.clarification_question
+            and not (request.metrics or request.rankings or request.conditions)
+            and "perform" in request.objective.lower()):
+        request.clarification_question = "Which measure should I use, such as declining sales, low margins or excess inventory?"
+    if not request.clarification_question:
+        request.population = scope(request)
+        request.requires_dependency_planning = request.population != "independent"
+
+
+def _normalize_read(request, message):
     text = request.objective.lower()
     if (extreme_dimension(text) and not request.rankings and not request.conditions
             and request.departments == ["sales"] and request.intent in ("report", "analysis")):
@@ -60,8 +73,6 @@ def normalize_objective(request, message):
             request.departments.append(department)
     if supplier_lookup(request) or inventory_selector(request):
         request.departments = list(dict.fromkeys([*request.departments, "inventory"]))
-        request.population = "subset"
-        request.requires_dependency_planning = True
     grouped = [spec for spec in request.rankings if spec.per]
     if grouped:
         full = text + " " + message.lower()
@@ -78,16 +89,11 @@ def normalize_objective(request, message):
                 return
             request.departments = list(dict.fromkeys([*request.departments, "inventory"]))
             request.intent = "recommendation" if re.search(SUPPLY_PATTERN, full) or request.intent == "recommendation" else "analysis"
-            request.population = "subset"
-            request.requires_dependency_planning = True
             if re.search(SUPPLY_PATTERN, full) and not re.search(SUPPLY_PATTERN, text):
                 request.objective += " and review replenishment"
         elif request.intent != "report":
             request.clarification_question = "Would you like a grouped sales report or a stock check for the ranked products?"
             return
-    if any(spec.within for spec in request.rankings):
-        request.requires_dependency_planning = True
-        request.population = "subset"
     if grouped:
         return
     if not {"sales", "inventory"}.intersection(request.departments):
@@ -96,7 +102,6 @@ def normalize_objective(request, message):
         if re.search(r"reorder|replenish|restock", message + " " + text, re.I):
             request.intent = "recommendation"
             request.departments = list(dict.fromkeys([*request.departments, "sales", "inventory"]))
-            request.requires_dependency_planning = True
             if not re.search(r"reorder|replenish|restock", text):
                 request.objective += " and check whether to reorder"
     if len(request.products) >= 2 and re.search(r"compar|versus|\bvs\b", text) and re.search(
@@ -113,11 +118,9 @@ def normalize_objective(request, message):
     if request.intent == "report" and re.search(r"growth|margin|forecast|projected demand|coverage|declining sales", text):
         request.intent = "analysis"
     ranking = ranked(request)
-    if ranking:
-        if stock_check(request):
-            request.requires_dependency_planning = True
-            if request.intent == "report" and re.search("excess|overstock|enough|sufficient|adequate", text):
-                request.intent = "analysis"
+    if (ranking and stock_check(request) and request.intent == "report"
+            and re.search("excess|overstock|enough|sufficient|adequate", text)):
+        request.intent = "analysis"
     if (ranking and re.search(r"stock|inventory", text)) or (
             re.search(r"low.stock|below.*reorder|overstock", text)
             and re.search(r"\b(?:sales|revenue|profit)\b", text)):

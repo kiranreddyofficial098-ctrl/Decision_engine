@@ -207,6 +207,13 @@ def ground_supplier_lookup(message, data):
                  r"\bsuppliers? by\b", message, re.I):
         return
     data["rankings"] = [r for r in ranks if r.get("entity") != "supplier"]
+    question = data.get("clarification_question")
+    # A requested attribute is supplied by the lookup, not a missing vendor constraint.
+    if (isinstance(question,str) and re.search(r"\bsuppliers?\b",question,re.I)
+            and re.search(r"\b(names?|ids?|identifiers?)\b",question,re.I)
+            and not re.search(r"\b(which period|dates?|when|regions?|category|metric|quantity|filter)\b",question,re.I)
+            and not re.search(r"\b(?:supplied by|from (?:a |the )?(?:supplier|vendor)|specific supplier)\b",message,re.I)):
+        data["clarification_question"] = None
     if isinstance(data.get("objective"), str) and not re.search(r"\bsuppli(?:er|ers|es)\b", data["objective"], re.I):
         data["objective"] += " and identify their suppliers"
     data.update(population="subset", requires_dependency_planning=True)
@@ -318,7 +325,7 @@ def scope(request):
         return "independent"
     if request.population == "subset" or any(r.within for r in request.rankings):
         return "subset"
-    if stock_check(request):
+    if stock_check(request) or supplier_lookup(request) or inventory_selector(request):
         return "subset"
     if request.population == "independent":
         return "independent"

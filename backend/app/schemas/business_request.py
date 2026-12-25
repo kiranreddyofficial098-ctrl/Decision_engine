@@ -3,7 +3,7 @@ from graphlib import TopologicalSorter
 from app.schemas.conditions import Condition, validate_conditions
 from app.schemas.ranking import Ranking, explicit_groups
 from app.schemas.research import START, END
-from app.schemas.operations import OperationStep, infer_steps, validate_steps
+from app.schemas.operations import Dimension, OperationStep, infer_steps, validate_steps
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -42,6 +42,7 @@ class BusinessRequest(BaseModel):
     filters: list[DepartmentFilter] = Field(default_factory=list)
     conditions: list[Condition] = Field(default_factory=list)
     rankings: list[Ranking] = Field(default_factory=list)
+    totals_by: list[list[Dimension]] = Field(default_factory=list)
     operations: list[OperationStep] = Field(default_factory=list)
     write_action: Literal["purchase_order", "unsupported"] | None = None
     order_quantity: int | None = None
